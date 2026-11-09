@@ -67,6 +67,7 @@ function Widget:Enable() self.enabled = true end
 function Widget:Disable() self.enabled = false end
 function Widget:IsEnabled() return self.enabled end
 function Widget:CreateFontString() return NewWidget() end
+function Widget:CreateTexture() return NewWidget() end
 function Widget:Click()
     if self.enabled and self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end
 end
@@ -160,7 +161,7 @@ TooltipDataProcessor = { AddTooltipPostCall = function(_, fn) tooltipHook = fn e
 Enum.TooltipDataType = { Item = 0 }
 C_AuctionHouse = { PostItem = function() end, PostCommodity = function() end } -- hooked at login
 -- Data.lua is generated per machine (and untracked); the Advice tests below supply their own Goldmine_Data.
-for _, file in ipairs({ "Goldmine.lua", "Market.lua", "Advice.lua", "TaskQueue.lua" }) do
+for _, file in ipairs({ "Goldmine.lua", "Market.lua", "Advice.lua", "TaskQueue.lua", "Browser.lua" }) do
     assert(loadfile("Goldmine/" .. file))("Goldmine", ns)
 end
 fire("ADDON_LOADED", "Goldmine")
@@ -298,7 +299,7 @@ expect("a post's hint isn't reused past its auctions", last().src == "auction" a
 fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 21)
 
 -- Slash commands don't error.
-SlashCmdList.GOLDMINE("")
+SlashCmdList.GOLDMINE("session")
 SlashCmdList.GOLDMINE("recent 3")
 SlashCmdList.GOLDMINE("stats")
 expect("slash commands print output", #printed > 5)
@@ -665,6 +666,71 @@ expect("crafts/deals print", #printed - before == 4 and printed[before + 2]:find
     and printed[before + 1]:find("retail %- Testrealm") ~= nil,
     printed[before + 2])
 expect("deal shows 60% off", printed[#printed]:find("60%% off") ~= nil, printed[#printed])
+
+---------------------------------------------------------------------------
+-- Browser.lua: /goldmine opens a window over everything stored
+---------------------------------------------------------------------------
+
+local Br = ns.Browser
+SlashCmdList.GOLDMINE("")
+local bw = GoldmineBrowser
+expect("/goldmine opens the data window", bw ~= nil and bw:IsShown() and Br.tab == "overview")
+local function shownText()
+    local out = {}
+    for _, row in ipairs(bw.rows) do
+        if row:IsShown() then
+            local cells = {}
+            for j = 1, #Br.view.cols do cells[#cells + 1] = row.cells[j]:GetText() or "" end
+            out[#out + 1] = table.concat(cells, " | ")
+        end
+    end
+    return out
+end
+expect("overview lists the character and the ledger", table.concat(shownText(), "\n"):find("Snow%-Testrealm") ~= nil
+    and table.concat(shownText(), "\n"):find("Ledger entries | " .. #GoldmineDB.log, 1, true) ~= nil,
+    table.concat(shownText(), "\n"))
+GameTooltip = NewWidget()
+local tipLines = 0
+function GameTooltip:AddDoubleLine() tipLines = tipLines + 1 end
+function GameTooltip:AddLine() tipLines = tipLines + 1 end
+for _, spec in ipairs(Br.TABS) do
+    local ok, err = pcall(Br.SetTab, spec[1])
+    expect("tab " .. spec[1] .. " draws", ok and Br.tab == spec[1], tostring(err))
+    for _, row in ipairs(bw.rows) do
+        if row:IsShown() then
+            ok, err = pcall(row.scripts.OnEnter, row)
+            if not ok then expect("tooltip on " .. spec[1], false, tostring(err)) break end
+        end
+    end
+end
+expect("hovering rows shows tooltips", tipLines > 0)
+GameTooltip = nil
+Br.SetTab("ledger")
+local rows = shownText()
+expect("ledger shows newest first", #rows == math.min(20, #GoldmineDB.log)
+    and rows[1]:find(GoldmineDB.log[#GoldmineDB.log].src, 1, true) ~= nil, rows[1])
+bw.scripts.OnMouseWheel(bw, -1)
+expect("mouse wheel scrolls", Br.offset == 3 or #GoldmineDB.log <= 20, tostring(Br.offset))
+bw.search:SetText("repair")
+bw.search.scripts.OnTextChanged(bw.search)
+rows = shownText()
+expect("search filters rows", #rows >= 1 and Br.offset == 0 and #Br.shown < #GoldmineDB.log
+    and rows[1]:find("repair", 1, true) ~= nil, rows[1])
+bw.search:SetText("")
+bw.search.scripts.OnTextChanged(bw.search)
+expect("clearing the search shows everything", #Br.shown == #GoldmineDB.log)
+Br.SetTab("scans")
+expect("scans tab lists the AH searches", #Br.view.items == #(GoldmineDB.scans or {}) and #Br.view.items > 0)
+Br.SetTab("market")
+expect("market tab shows pushed crafts and deals", table.concat(shownText(), "\n"):find("Bolt of Linen Cloth", 1, true) ~= nil
+    and table.concat(shownText(), "\n"):find("60% off", 1, true) ~= nil, table.concat(shownText(), "\n"))
+Br.SetTab("overview")
+for _, row in ipairs(bw.rows) do
+    if row.item and row.item.tab == "inventory" then row:Click() break end
+end
+expect("an overview row opens its tab", Br.tab == "inventory", Br.tab)
+SlashCmdList.GOLDMINE("")
+expect("/goldmine again closes it", not bw:IsShown())
 
 ---------------------------------------------------------------------------
 -- TaskQueue.lua: the trader's plan, live price checks, one protected call per click

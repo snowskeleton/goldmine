@@ -13,6 +13,7 @@ addon/Goldmine/
   Advice.lua      price tooltips, /goldmine crafts, /goldmine deals (from Data.lua)
   Data.lua        downloaded from the server by `goldmine.py push` (not in git; the addon works without it)
   TaskQueue.lua   the trader's task queue window, /goldmine tasks (from Tasks.lua)
+  Browser.lua     the data window (/goldmine): everything above, a tab per kind of data
   Tasks.lua       the active trader plan, downloaded by `goldmine.py push` (not in git; optional like Data.lua)
 server/           Goldmine server (Docker): does all the work and stores everything
   goldmine_server/
@@ -108,12 +109,34 @@ product in the install's `.build.info`: `1.60.1` -> `16001`).
 
 | Command | |
 |---|---|
-| `/goldmine` | session summary: net, gold/hr, breakdown by source |
+| `/goldmine` | show/hide the data window (below) |
+| `/goldmine session` | session summary in chat: net, gold/hr, breakdown by source |
 | `/goldmine recent [n]` | last n entries for this character |
 | `/goldmine stats` | number of stored entries, oldest entry |
 | `/goldmine debug` | print every money change as it happens (good for checking labels) |
 | `/goldmine prune <days>` | drop old entries from SavedVariables. **Sync first.** |
 | `/goldmine tasks` | show/hide the trader's task queue (opens by itself at the AH, mailbox, a merchant or a profession window when it has tasks there) |
+
+**The data window** (`/goldmine`, Esc closes it, drag to move) shows everything the addon has
+stored in SavedVariables, read-only, one tab each:
+
+- **Overview**: every character's gold, the warband bank, the total, this session's net and
+  gold/hr, and how much of each kind of data is stored. Click a row to open its tab.
+- **Ledger**: every money change, newest first: character, amount, balance, source, and details
+  (item, NPC, recipient, quest, zone).
+- **AH scans**: each search you ran: item, lowest price, quantity listed, price levels.
+- **Auctions**: your own auctions, per character, as of the last time the AH reported them.
+- **Inventory**: bags, bank and warband bank, sorted by market value (from Data.lua).
+- **Recipes**: every catalogued recipe: profession and skill, yield, crafting skill vs
+  difficulty, reagents. Professions not catalogued yet are listed too.
+- **Crafts**: every craft result, with quality, procs (multicraft, resourcefulness,
+  concentration, ingenuity) and reagents used.
+- **AH mail**, **Orders** (crafting orders seen), **Tasks** (task queue results), and
+  **Market** (the crafts and deals `goldmine.py push` delivered, and how old they are).
+
+The search box filters the current tab on any column (try a character, item or source name).
+Hover a row to see every column in full, with the item's tooltip. Data recorded while the window
+is open shows up on Refresh or when you switch tabs.
 
 ## Client
 
@@ -358,6 +381,9 @@ The tests run against a mock, so these need checking in the real client
   `CRAFTINGORDERS_*` event names.
 - Whether `GetRepairAllCost()` still returns the cost immediately after `RepairAllItems()`.
   If not, repairs are still labeled correctly, just matched by sign instead of amount.
+
+Data window: the layout (column widths, the plain `Slider` scroll bar, tab buttons as
+`UIPanelButtonTemplate`) has only run against the mock.
 
 Task queue (retail), untested against a live client:
 

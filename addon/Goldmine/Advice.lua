@@ -146,6 +146,13 @@ ns.commands.market = function()
     ns.Print("Using " .. Describe() .. " (data " .. Age() .. ")")
 end
 
+-- For the data browser: the sets in use, what they are, and how old.
+ns.Price = Price
+ns.MarketInfo = function()
+    ChooseSets()
+    return realmSet, commoditySet, Describe(), Age()
+end
+
 ns.AddPriceLines = AddPriceLines -- for tests
 ns.ResetSets = function() chosen, realmSet, commoditySet = nil, nil, nil end
 

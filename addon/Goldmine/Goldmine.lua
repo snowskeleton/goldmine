@@ -27,6 +27,7 @@ local contexts = {} -- name -> { opened, closed?, meta? }
 local pending = {}  -- money changes awaiting classification
 
 local session = { start = 0, net = 0, gained = 0, spent = 0, count = 0, bySource = {} }
+ns.session = session
 
 ---------------------------------------------------------------------------
 -- Helpers
@@ -640,7 +641,9 @@ SLASH_GOLDMINE1 = "/goldmine"
 SLASH_GOLDMINE2 = "/gmine"
 SlashCmdList.GOLDMINE = function(msg)
     local cmd, arg = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
-    if cmd == "" or cmd == "session" then
+    if cmd == "" and ns.Browser then
+        ns.Browser.Toggle()
+    elseif cmd == "" or cmd == "session" then
         ShowSummary()
     elseif cmd == "recent" then
         ShowRecent(tonumber(arg))
@@ -656,7 +659,7 @@ SlashCmdList.GOLDMINE = function(msg)
         local oldest = db.log[1] and date("%Y-%m-%d", db.log[1].t) or "n/a"
         Print(("%d entries stored (oldest %s). Balance: %s"):format(#db.log, oldest, FormatMoney(GetMoney())))
     else
-        Print("/goldmine [session] | recent [n] | stats | debug | prune <days> | crafts | deals | tasks")
+        Print("/goldmine (data window) | session | recent [n] | stats | debug | prune <days> | crafts | deals | tasks")
     end
 end
 
