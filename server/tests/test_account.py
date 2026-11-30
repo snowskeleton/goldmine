@@ -93,6 +93,24 @@ class AccountTests(unittest.TestCase):
         page = self.call("get_inventory", limit=1)
         self.assertEqual((len(page["items"]), page["next_offset"]), (1, 1))
         self.assertEqual(page["items"][0]["item_id"], 4306)  # largest count first
+        self.assertEqual(account.inventory(self.conn, location="mail")["items"][0]["item_id"], WOOL)  # won, not taken
+
+    def test_flip_log(self):
+        conn = db.user_conn(self.uid)
+        log = [{"id": "Snow-Testrealm:f1", "c": "Snow-Testrealm", "t": 2000, "item": LINEN, "kind": "search", "qty": 40,
+                "price": 9, "cheap": 12, "rows": 3, "buy": 10, "sell": 15},
+               {"id": "Snow-Testrealm:f2", "c": "Snow-Testrealm", "t": 2001, "item": LINEN, "kind": "buy", "qty": 12,
+                "price": 9, "total": 108},
+               {"c": "Snow-Testrealm", "t": 1990, "item": LINEN, "kind": "post", "qty": 1, "price": 15}]  # no id
+        self.assertEqual(ledger.import_data(conn, {"flipLog": log}, "t")[1], 0)
+        ledger.import_data(conn, {"flipLog": log}, "t")  # again: nothing doubles
+        conn.close()
+        r = self.call("get_flip_log", since=0)
+        self.assertEqual([e["kind"] for e in r["log"]], ["buy", "search", "post"])
+        s = r["log"][1]
+        self.assertEqual((s["item_name"], s["qty"], s["price"], s["cheap"], s["buy"]), ("Linen Cloth", 40, 9, 12, 10))
+        self.assertEqual(self.call("get_flip_log", since=0, kind="buy")["log"][0]["total"], 108)
+        self.assertEqual(account.flip_log(self.conn)["total"], 0)  # default: last 7 days
 
     def test_owned_auctions(self):
         r = self.call("get_owned_auctions")

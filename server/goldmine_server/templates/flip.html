@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Flip · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="flipdesk" id="flipdesk" data-markets="{{ markets | tojson | forceescape }}" data-mine="{{ mine | tojson | forceescape }}"
+     data-market="{{ market }}" data-item="{{ item }}">
+  <div class="fmain">
+    <h1>Flip</h1>
+    <form class="row fload" id="fload">
+      <select name="market" aria-label="Market" id="fmarket"></select>
+      <input name="item" id="fitem" class="grow" placeholder="Paste an item link (shift-click it into chat, copy), or type a name or id" autocomplete="off" required>
+      <button class="primary">Load</button>
+    </form>
+    <p class="error" id="ferror" hidden></p>
+    <div id="fview">
+      <div class="card empty">
+        <p>Load an item to plan a flip: buy the cheap listings, repost them one stack at a time just under the next
+        listing up, and repost whenever someone undercuts you. Prices you type are in silver unless you add g/s/c
+        (<code>3.74</code> = <code>3s 74c</code>, <code>1g 20s</code>).</p>
+      </div>
+    </div>
+  </div>
+  <aside class="fside">
+    <section class="card">
+      <header class="sect"><h2>Your flips</h2><button class="link small grow-r" id="fshowdone">Show finished</button></header>
+      <div id="flist"><p class="muted small">Loading…</p></div>
+    </section>
+    <section class="card">
+      <header class="sect"><h2>Reminders</h2></header>
+      <div class="stack small">
+        <button id="fnotify">Turn on notifications</button>
+        <label class="check"><input type="checkbox" id="fsound" checked> Beep</label>
+        <label class="row">Remind me to post after <input type="number" id="fpostdelay" min="10" max="3600" value="60" style="width:5em"> s</label>
+        <label class="row">Check a posted stack every <input type="number" id="fcheckevery" min="1" max="240" value="10" style="width:5em"> min</label>
+        <p class="muted">Reminders run while this page is open (a background tab is fine). Undercuts are spotted from
+        the server's hourly snapshots, so check the AH yourself when you're reminded.</p>
+      </div>
+    </section>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/flip.js?v={{ version }}"></script>
+{% endblock %}
