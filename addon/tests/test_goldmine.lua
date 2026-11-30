@@ -1220,7 +1220,7 @@ F.Get(210930).bought = 0
 ns.db.flips.sel = 5000
 F.live[5000].at, F.live[210930].at = GetTime() - 60, GetTime() - 60
 F.Refresh()
-expect("several items: Search scans them all", bsearch.enabled and line("Search"):find("^Scan all 2 items") ~= nil, line("Search"))
+expect("several items: Search scans them all", bsearch.enabled and line("Search"):find("^Scan 2 items") ~= nil, line("Search"))
 click(bsearch)
 local keys = callArgs.SearchForItemKeys[1]
 expect("one browse query for both items", count("SearchForItemKeys") == 1 and #keys == 2 and keys[1].itemID == 5000 and keys[2].itemID == 210930)
@@ -1235,7 +1235,19 @@ click(bsearch)
 expect("item search for the cheap one", count("SendSearchQuery") == s0 + 1 and callArgs.SendSearchQuery[1].itemID == 210930)
 fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
 expect("then Buy can buy it", bbuy.enabled and line("Buy"):find("^20 at") ~= nil, line("Buy"))
-expect("and Search goes back to scanning", line("Search"):find("^Scan all") ~= nil, line("Search"))
+expect("and Search goes back to scanning", line("Search"):find("^Scan 2") ~= nil, line("Search"))
+-- Items can be left out of the scan, and the scan turned off.
+local r1 = GoldmineFlip.rows[1]
+click(r1.check)
+expect("unticked item is left out", F.Get(5000).noScan and #F.Scanned() == 1)
+expect("one ticked item: no scan, just search the selected item", not F.CanScan() and line("Search"):find("^Search") ~= nil, line("Search"))
+click(r1.check)
+expect("ticked again", not F.Get(5000).noScan and F.CanScan())
+click(GoldmineFlip.scanToggle)
+expect("scan switched off: Search only searches the selected item", not F.CanScan() and line("Search"):find("^Scan") == nil
+    and not r1.check.shown, line("Search"))
+click(GoldmineFlip.scanToggle)
+expect("and back on", F.CanScan() and line("Search"):find("^Scan 2 items") ~= nil, line("Search"))
 -- The AH's own browsing doesn't count as a scan.
 browse = { { itemKey = { itemID = 5000 }, minPrice = 1, totalQuantity = 1 } }
 fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")

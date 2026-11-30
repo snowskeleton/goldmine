@@ -358,8 +358,10 @@ until they're gone, and buy anyone else's new 8s listings along the way.
   - **Search** looks at the whole list at once when it has more than one item: one browse query
     returns each item's lowest price and quantity, shown on its row (green at or under your buy
     price), and the first cheap one gets selected. When the selected item is cheap, the next Search
-    looks at its own listings, which Buy works from; otherwise it scans the list again. With one
-    item it just searches that item. Buy needs listings under 15 seconds old.
+    looks at its own listings, which Buy works from; otherwise it scans the list again. Untick an
+    item's box to leave it out of the scan, or untick **Scan list** (next to Add) to turn scanning
+    off; with scanning off or fewer than two ticked items, Search just searches the selected item.
+    Buy needs listings under 15 seconds old.
   - **Buy** buys the cheapest listing at or under your price that isn't yours, while you still want
     more: one auction per press for item auctions, without searching again in between; for
     commodities a quote for everything at or under your price (up to what you still want), then

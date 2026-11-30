@@ -175,7 +175,16 @@ end
 -- Several items on the list: one browse query looks at all of them at once (lowest price and
 -- quantity each). When it shows the selected item at or under your buy price, Search looks at that
 -- item's own listings, which Buy needs; otherwise Search scans them all again.
-function F.CanScan() return #F.List() > 1 and C_AuctionHouse and C_AuctionHouse.SearchForItemKeys ~= nil end
+-- The scan can be turned off (DB().noScan), and each item left out of it (e.noScan).
+function F.Scanned()
+    local out = {}
+    for _, e in ipairs(F.List()) do if not e.noScan then out[#out + 1] = e end end
+    return out
+end
+
+function F.CanScan()
+    return not DB().noScan and #F.Scanned() > 1 and C_AuctionHouse and C_AuctionHouse.SearchForItemKeys ~= nil
+end
 
 function F.ScanFresh() return F.scan.at and not F.scan.busy and GetTime() - F.scan.at <= STALE end
 
@@ -195,7 +204,7 @@ function F.SearchStep(e, L, fresh)
     if cheap and not fresh then
         return { text = ("Look at its listings (from %s)"):format(Money(cheap.min)), run = "search" }
     end
-    return { text = ("Scan all %d items%s"):format(#F.List(), ago), run = "scan" }
+    return { text = ("Scan %d items%s"):format(#F.Scanned(), ago), run = "scan" }
 end
 
 function F.BuyStep(e, L, fresh)
@@ -286,7 +295,7 @@ end
 function ACT.scan()
     local keys = {}
     F.scan = { items = {}, busy = true, keys = {} }
-    for _, e in ipairs(F.List()) do
+    for _, e in ipairs(F.Scanned()) do
         keys[#keys + 1] = C_AuctionHouse.MakeItemKey(e.item)
         F.scan.items[e.item] = { qty = 0 } -- not in the results = nothing listed
     end
@@ -623,19 +632,30 @@ local function Build()
     end)
     if type(f.TitleText) == "table" then f.TitleText:SetText("Goldmine flips") end
 
-    f.add = Edit(f, 220)
+    f.add = Edit(f, 140)
     f.add:SetPoint("TOPLEFT", 16, -32)
     f.add:SetScript("OnEnterPressed", AddFromBox)
     f.add:SetScript("OnEditFocusLost", function() addFocusLost = GetTime() end)
     f.add:SetScript("OnReceiveDrag", function() TakeDrag() end)
     f.add:SetScript("OnMouseUp", function() TakeDrag() end)
     f:SetScript("OnReceiveDrag", function() TakeDrag() end)
-    f.addButton = Button(f, 60, 22, "Add")
+    f.addButton = Button(f, 50, 22, "Add")
     f.addButton:SetPoint("LEFT", f.add, "RIGHT", 6, 0)
     f.addButton:SetScript("OnClick", AddFromBox)
+    -- Scan the list (ticked items) in one query, or search only the selected item.
+    f.scanToggle = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    f.scanToggle:SetSize(20, 20)
+    f.scanToggle:SetPoint("LEFT", f.addButton, "RIGHT", 8, 0)
+    f.scanToggle:SetScript("OnClick", function()
+        DB().noScan = not DB().noScan or nil
+        F.Refresh()
+    end)
+    f.scanLabel = Text(f)
+    f.scanLabel:SetPoint("LEFT", f.scanToggle, "RIGHT", 0, 0)
+    f.scanLabel:SetText("Scan list")
     f.addHint = Text(f)
     f.addHint:SetPoint("TOPLEFT", 14, -54)
-    f.addHint:SetText("|cff999999Click the box, then shift-click an item; or drag one onto it; or type an id.|r")
+    f.addHint:SetText("|cff999999Click the box and shift-click an item, drag one on, or type an id.|r")
 
     f.itemPane = CreateFrame("Frame", nil, f)
     f.itemPane:SetPoint("TOPLEFT", 12, -70)
@@ -647,9 +667,17 @@ local function Build()
         row:SetPoint("TOPLEFT", 2, -(i - 1) * 16)
         row.bg = row:CreateTexture(nil, "BACKGROUND")
         row.bg:SetAllPoints()
+        row.check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+        row.check:SetSize(16, 16)
+        row.check:SetPoint("LEFT", -2, 0)
+        row.check:SetScript("OnClick", function(self)
+            local e = row.item and F.Get(row.item)
+            if e then e.noScan = not e.noScan or nil end
+            F.Refresh()
+        end)
         row.text = Text(row)
-        row.text:SetPoint("LEFT")
-        row.text:SetWidth(180)
+        row.text:SetPoint("LEFT", 16, 0)
+        row.text:SetWidth(166)
         row.text:SetWordWrap(false)
         row.right = Text(row)
         row.right:SetPoint("RIGHT", -2, 0)
@@ -795,12 +823,15 @@ local function MoneyText(c) return c and ns.FormatMoney(c):gsub("|c%x%x%x%x%x%x%
 function F.Refresh()
     if not (ui and ui:IsShown()) then return end
     local list, sel = F.List(), F.Selected()
+    ui.scanToggle:SetChecked(not DB().noScan)
     ui.rowOffset = math.min(ui.rowOffset, math.max(#list - ROWS, 0))
     ui.itemBar:SetRange(math.max(#list - ROWS, 0))
     for i, row in ipairs(ui.rows) do
         local e = list[i + ui.rowOffset]
         row.item = e and e.item
         if e then
+            row.check:SetChecked(not e.noScan)
+            if DB().noScan then row.check:Hide() else row.check:Show() end
             local mark = (sel and e.item == sel.item) and "|cffffd100> |r" or "  "
             row.text:SetText(("%s%s |cff999999%d/%s|r"):format(mark, e.name or ItemName(e.item), e.bought or 0, e.want or "?"))
             -- The last scan's lowest price for it (green when at or under your buy price).
