@@ -13,7 +13,7 @@ addon/Goldmine/
   Advice.lua      price tooltips, /goldmine crafts, /goldmine deals (from Data.lua)
   Data.lua        downloaded from the server by `goldmine.py push` (not in git; the addon works without it)
   TaskQueue.lua   the trader's task queue window, /goldmine tasks (from Tasks.lua)
-  Flip.lua        the flip window beside the AH, /goldmine flip (Bindings.xml: its key binding)
+  Flip.lua        the flip window beside the AH, /goldmine flip (Bindings.xml: its key bindings)
   Browser.lua     the data window (/goldmine): everything above, a tab per kind of data
   Tasks.lua       the active trader plan, downloaded by `goldmine.py push` (not in git; optional like Data.lua)
 server/           Goldmine server (Docker): does all the work and stores everything
@@ -350,20 +350,21 @@ until they're gone, and buy anyone else's new 8s listings along the way.
   price). Prices are `8s`, `1g 20s`, `8s50c`, or bare silver (`3.74`). Sell starts at the server's
   market value from Data.lua when it has one. Click a row to select it. The list is kept in
   SavedVariables, with how many you've bought and what you paid.
-- **One button, one AH call per press.** The big button (and the key binding **Goldmine → Flip:
-  next step**, under Esc → Options → Keybindings) does the next thing for the selected item, and
-  its label says what that is:
-  1. **Search** (results older than 15 seconds are searched again before buying from them),
-  2. **Buy** the cheapest listing at or under your price that isn't yours, while you still want
-     more: one auction per press for item auctions, without searching again in between; for
-     commodities a quote for everything at or under your price (up to what you still want), then
-     **Confirm**, which only turns on when the quote is within your price,
-  3. **Cancel mine** when someone undercut your auction and you can still post above your floor,
-  4. **Post** one stack at your sell price, or 1c under a cheaper listing that isn't yours (never
-     under your floor), when none of yours is up front,
-  5. otherwise **Search again**, to catch new cheap listings or see whether yours sold.
-  Tap the key to keep cycling. Nothing searches, buys, posts or cancels on its own: WoW allows
-  addons one AH action per hardware press, and Goldmine never chains them.
+- **Three buttons, one AH call per press.** **Search**, **Buy** and **Sell** each do one job and
+  never change; each has a key binding (**Goldmine → Flip: search / buy / sell**, under Esc →
+  Options → Keybindings). The window shows what each would do next and greys out the ones with
+  nothing to do, so a press never does something you didn't mean:
+  - **Search** searches the selected item. Buy and Sell need results under 15 seconds old.
+  - **Buy** buys the cheapest listing at or under your price that isn't yours, while you still want
+    more: one auction per press for item auctions, without searching again in between; for
+    commodities a quote for everything at or under your price (up to what you still want), then
+    **Buy** again to confirm, which only goes through when the quote is within your price (a quote
+    over it is released instead).
+  - **Sell** posts one stack at your sell price, or 1c under a cheaper listing that isn't yours
+    (never under your floor), when none of yours is up front. If someone undercut you and you can
+    still post above your floor, it cancels yours first; the next Sell after a search reposts.
+  Nothing searches, buys, posts or cancels on its own: WoW allows addons one AH action per hardware
+  press, and Goldmine never chains them.
 - What you buy and what you cancel arrive by mail; take them out to post them. Buys, posts and
   cancels are logged to `GoldmineDB.flipLog` and uploaded with the rest.
 

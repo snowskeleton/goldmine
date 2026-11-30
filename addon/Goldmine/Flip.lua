@@ -162,75 +162,84 @@ local function LowestMine(rows)
     for _, r in ipairs(rows or {}) do if r.mine then return r end end
 end
 
--- What one press does now for entry e: { label, run = fn | nil, why = text }.
-function F.Next(e)
+-- What each of the three buttons does now for entry e: { search = step, buy = step, sell = step },
+-- each step { text, run = action name | nil, why = text }. The buttons never swap jobs: Search only
+-- searches, Buy only buys (quote, confirm, release), Sell only posts (or cancels yours when undercut).
+function F.Steps(e)
     local L = Live(e.item)
-    if not F.ctx.ah then return { label = "Open the auction house" } end
-    if L.buying then return { label = ("Buying %d..."):format(L.buying.qty) } end
-    if L.quote then
-        local q = L.quote
-        if not q.total then return { label = "Waiting for quote..." } end
-        if q.total <= q.qty * e.buy then return { label = ("Confirm %d for %s"):format(q.qty, Money(q.total)), run = "confirm" } end
-        return { label = "Release quote (price moved)", run = "release" }
+    if not F.ctx.ah then
+        local s = { text = "Open the auction house" }
+        return { search = s, buy = s, sell = s }
     end
     local now = GetTime()
-    if not L.rows or now - (L.at or 0) > STALE then
-        return { label = L.searching and "Searching..." or "Search", run = not L.searching and "search" or nil }
+    local fresh = L.rows and now - (L.at or 0) <= STALE
+    local out = {}
+    if L.searching then out.search = { text = "Searching..." }
+    elseif L.rows then out.search = { text = ("Last searched %ds ago"):format(math.floor(now - (L.at or now))), run = "search" }
+    else out.search = { text = "Not searched yet", run = "search" } end
+    out.buy = F.BuyStep(e, L, fresh)
+    out.sell = F.SellStep(e, L, fresh)
+    return out
+end
+
+function F.BuyStep(e, L, fresh)
+    if L.buying then return { text = ("Buying %d..."):format(L.buying.qty) } end
+    if L.quote then
+        local q = L.quote
+        if not q.total then return { text = "Waiting for quote..." } end
+        if q.total <= q.qty * e.buy then return { text = ("Confirm %d for %s"):format(q.qty, Money(q.total)), run = "confirm" } end
+        return { text = "Price moved: release the quote", run = "release" }
     end
-    -- Buy: the cheapest listing at or under your price, while you still want more.
     local want = Remaining(e)
-    if want > 0 and e.buy then
-        if L.market == "commodity" then
-            local n = 0
-            for _, r in ipairs(L.rows) do if r.unit <= e.buy then n = n + r.other end end
-            n = math.min(n, want)
-            if n > 0 then return { label = ("Buy %d at <= %s"):format(n, Money(e.buy)), run = "quote", qty = n } end
-        else
-            for _, r in ipairs(L.rows) do
-                if r.other > 0 and r.auctionID and r.buyout then
-                    if r.unit <= e.buy and r.qty <= want then
-                        return { label = ("Buy %d for %s (%s each)"):format(r.qty, Money(r.buyout), Money(r.unit)), run = "bid", row = r }
-                    end
-                    if r.unit <= e.buy then
-                        return { label = "Search again", run = "search",
-                                 why = ("Cheapest is a stack of %d, more than the %d you still want."):format(r.qty, want) }
-                    end
-                    break
-                end
+    if want <= 0 then return { text = "Bought all you want" } end
+    if not e.buy then return { text = "Set a buy price" } end
+    if not fresh then return { text = "Search first" } end
+    if L.market == "commodity" then
+        local n = 0
+        for _, r in ipairs(L.rows) do if r.unit <= e.buy then n = n + r.other end end
+        n = math.min(n, want)
+        if n > 0 then return { text = ("%d at <= %s"):format(n, Money(e.buy)), run = "quote", qty = n } end
+        return { text = "None at or under " .. Money(e.buy) }
+    end
+    for _, r in ipairs(L.rows) do
+        if r.other > 0 and r.auctionID and r.buyout then
+            if r.unit <= e.buy and r.qty <= want then
+                return { text = ("%d for %s (%s each)"):format(r.qty, Money(r.buyout), Money(r.unit)), run = "bid", row = r }
             end
+            if r.unit <= e.buy then
+                return { text = ("Cheapest is a stack of %d, more than the %d you want"):format(r.qty, want) }
+            end
+            break
         end
     end
-    -- Undercut: cancel yours so the next press can repost under them.
+    return { text = "None at or under " .. Money(e.buy) }
+end
+
+function F.SellStep(e, L, fresh)
+    if not fresh then return { text = "Search first" } end
+    -- Undercut: cancel yours so the next Sell can repost under them.
     local low, mine = LowestOther(L.rows), LowestMine(L.rows)
-    if mine and low and low < mine.unit then
-        local price = F.PostPrice(e, low)
-        if price then
-            if mine.auctionID then
-                return { label = ("Cancel mine at %s (undercut at %s)"):format(Money(mine.unit), Money(low)), run = "cancel", row = mine }
-            end
-            if L.owned then
-                local a = L.owned[1]
-                if a then return { label = ("Cancel mine at %s (undercut at %s)"):format(Money(a.unit), Money(low)), run = "cancelOwned" } end
-            else
-                return { label = "Undercut: find my auctions", run = "owned" }
-            end
+    if mine and low and low < mine.unit and F.PostPrice(e, low) then
+        if mine.auctionID then
+            return { text = ("Undercut at %s: cancel mine at %s"):format(Money(low), Money(mine.unit)), run = "cancel", row = mine }
+        end
+        if L.owned then
+            local a = L.owned[1]
+            if a then return { text = ("Undercut at %s: cancel mine at %s"):format(Money(low), Money(a.unit)), run = "cancelOwned" } end
+        else
+            return { text = "Undercut: find my auctions", run = "owned" }
         end
     end
-    -- Post one stack when none of yours is up front.
     local _, have = Stacks(e.item)
-    if have > 0 and not (mine and (not low or mine.unit <= low)) then
-        local price, why = F.PostPrice(e, low)
-        if price then
-            local n = math.min(e.stack or have, have)
-            return { label = ("Post %d at %s"):format(n, Money(price)), run = "post", price = price, qty = n }
-        end
-        return { label = "Search again", run = "search", why = why }
+    if mine and (not low or mine.unit <= low) then return { text = ("Yours is up front at %s"):format(Money(mine.unit)) } end
+    if have == 0 then
+        if (e.bought or 0) > (e.posted or 0) then return { text = "Nothing in bags: buys and cancels come by mail" } end
+        return { text = "Nothing in bags to post" }
     end
-    local why
-    if mine then why = ("Yours is up front at %s."):format(Money(mine.unit))
-    elseif have == 0 and (e.bought or 0) > (e.posted or 0) then why = "Buys and cancelled auctions come by mail: take them out to post."
-    elseif have == 0 and want == 0 then why = "Nothing left to buy or post." end
-    return { label = ("Search again (%ds ago)"):format(math.floor(now - (L.at or now))), run = "search", why = why }
+    local price, why = F.PostPrice(e, low)
+    if not price then return { text = why or "No price to post at" } end
+    local n = math.min(e.stack or have, have)
+    return { text = ("%d at %s"):format(n, Money(price)), run = "post", price = price, qty = n }
 end
 
 ---------------------------------------------------------------------------
@@ -324,17 +333,21 @@ function ACT.post(e, step)
     end
 end
 
--- The press: works out the next step at press time and runs it. Also the key binding.
-function F.Press()
+-- A press of one button: works out that button's step at press time and runs it. Also the key bindings.
+function F.Press(which)
     local e = F.Selected()
     if not e then return end
-    local step = F.Next(e)
-    if step.run and ACT[step.run] then ACT[step.run](e, step) end
+    local step = F.Steps(e)[which]
+    if step and step.run and ACT[step.run] then ACT[step.run](e, step) end
     F.Refresh()
 end
-GoldmineFlip_Next = F.Press
+function GoldmineFlip_Search() F.Press("search") end
+function GoldmineFlip_Buy() F.Press("buy") end
+function GoldmineFlip_Sell() F.Press("sell") end
 BINDING_HEADER_GOLDMINE = "Goldmine"
-BINDING_NAME_GOLDMINE_FLIP_NEXT = "Flip: next step"
+BINDING_NAME_GOLDMINE_FLIP_SEARCH = "Flip: search"
+BINDING_NAME_GOLDMINE_FLIP_BUY = "Flip: buy"
+BINDING_NAME_GOLDMINE_FLIP_SELL = "Flip: sell"
 
 ---------------------------------------------------------------------------
 -- Events: only read results. Nothing here calls a protected function.
@@ -510,7 +523,7 @@ end
 
 local function Build()
     local f = CreateFrame("Frame", "GoldmineFlip", UIParent, "BasicFrameTemplateWithInset")
-    f:SetSize(320, 470)
+    f:SetSize(320, 500)
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -580,9 +593,13 @@ local function Build()
     f.info:SetPoint("TOPLEFT", 14, y - 150)
     f.info:SetWidth(292)
 
-    f.action = Button(f, 292, 34, "")
-    f.action:SetPoint("BOTTOMLEFT", 14, 12)
-    f.action:SetScript("OnClick", F.Press)
+    f.buttons = {}
+    for i, which in ipairs({ "search", "buy", "sell" }) do
+        local b = Button(f, 94, 34, ({ search = "Search", buy = "Buy", sell = "Sell" })[which])
+        b:SetPoint("BOTTOMLEFT", 14 + (i - 1) * 99, 12)
+        b:SetScript("OnClick", function() F.Press(which) end)
+        f.buttons[which] = b
+    end
     f:Hide()
     return f
 end
@@ -609,8 +626,7 @@ function F.Refresh()
         ui.info:SetText("")
         for _, box in ipairs(ui.fields) do box:Hide() end
         ui.remove:Hide()
-        ui.action:SetText("Nothing selected")
-        ui.action:Disable()
+        for _, b in pairs(ui.buttons) do b:Disable() end
         return
     end
     ui.title:SetText(sel.name or ItemName(sel.item))
@@ -623,7 +639,7 @@ function F.Refresh()
         end
     end
     local L, info = Live(sel.item), {}
-    local step = F.Next(sel)
+    local steps = F.Steps(sel)
     local _, have = Stacks(sel.item)
     info[#info + 1] = ("Bought %d of %s for %s%s. In bags: %d."):format(sel.bought or 0, sel.want or "?", Money(sel.paid or 0),
         F.BreakEven(sel) and (" (break-even " .. Money(F.BreakEven(sel)) .. ")") or "", have)
@@ -634,11 +650,14 @@ function F.Refresh()
     end
     local p = ns.Price and ns.Price(sel.item)
     if p and p[1] then info[#info + 1] = ("|cff999999Server: market %s, %s sold/day (Goldmine's count runs high)|r"):format(Money(p[1]), p[3] or "?") end
-    if step.why then info[#info + 1] = "|cffffd100" .. step.why .. "|r" end
-    info[#info + 1] = "|cff999999Bind a key: Esc > Options > Keybindings > Goldmine.|r"
+    for _, which in ipairs({ "search", "buy", "sell" }) do
+        local st = steps[which]
+        local name = ({ search = "Search", buy = "Buy", sell = "Sell" })[which]
+        info[#info + 1] = ("%s%s:|r %s"):format(st.run and "|cffffd100" or "|cff999999", name, st.text)
+        if st.run then ui.buttons[which]:Enable() else ui.buttons[which]:Disable() end
+    end
+    info[#info + 1] = "|cff999999Bind keys: Esc > Options > Keybindings > Goldmine.|r"
     ui.info:SetText(table.concat(info, "\n"))
-    ui.action:SetText(step.label)
-    if step.run then ui.action:Enable() else ui.action:Disable() end
 end
 
 function F.Show()

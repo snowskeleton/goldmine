@@ -1102,12 +1102,16 @@ F.TakeDrag()
 expect("dragging an item onto the box adds it", F.Get(6000) ~= nil and F.Get(6000).name == "Other")
 F.Remove(6000)
 ns.db.flips.sel = 5000
-local fbtn = GoldmineFlip.action
-expect("needs the AH", not fbtn.enabled and fbtn.text == "Open the auction house", fbtn.text)
+local B = GoldmineFlip.buttons
+local bsearch, bbuy, bsell = B.search, B.buy, B.sell
+local function line(name) return (GoldmineFlip.info.text or ""):match(name .. ":|r ([^\n]*)") or "" end
+local function labels() return bsearch.text == "Search" and bbuy.text == "Buy" and bsell.text == "Sell" end
+expect("three buttons with fixed labels", labels())
+expect("needs the AH", not bsearch.enabled and not bbuy.enabled and not bsell.enabled and line("Buy") == "Open the auction house", line("Buy"))
 fire("AUCTION_HOUSE_SHOW")
-expect("then searches first", fbtn.enabled and fbtn.text == "Search", fbtn.text)
+expect("then only Search is on", bsearch.enabled and not bbuy.enabled and not bsell.enabled and line("Buy") == "Search first", line("Buy"))
 local searches = count("SendSearchQuery")
-click(fbtn)
+click(bsearch)
 expect("search: one query for the item", count("SendSearchQuery") == searches + 1 and callArgs.SendSearchQuery[1].itemID == 5000)
 ahItems[5000] = {
     { auctionID = 21, buyoutAmount = 190, quantity = 2 },
@@ -1116,68 +1120,76 @@ ahItems[5000] = {
     { auctionID = 24, buyoutAmount = 140, quantity = 1, containsOwnerItem = true },
 }
 fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
-expect("buys the cheapest listing under the price", fbtn.text:find("^Buy 1 for") ~= nil, fbtn.text)
+expect("Buy: the cheapest listing under the price", bbuy.enabled and line("Buy"):find("^1 for") ~= nil, line("Buy"))
+expect("Sell has nothing to post", not bsell.enabled and line("Sell") == "Nothing in bags to post", line("Sell"))
 local bids = count("PlaceBid")
-click(fbtn)
+click(bbuy)
 expect("one PlaceBid at its buyout", count("PlaceBid") == bids + 1 and callArgs.PlaceBid[1] == 22 and callArgs.PlaceBid[2] == 90)
-expect("next press buys the next one without searching", fbtn.text:find("^Buy 2 for") ~= nil, fbtn.text)
-click(fbtn)
+expect("next Buy takes the next one without searching", line("Buy"):find("^2 for") ~= nil, line("Buy"))
+click(bbuy)
 expect("bought counts up to the quantity", fe.bought == 3 and fe.paid == 280 and callArgs.PlaceBid[1] == 21)
-expect("enough bought, mine up front: nothing to do but search", fbtn.text:find("^Search again") ~= nil
-    and GoldmineFlip.info.text:find("up front") ~= nil, fbtn.text)
+expect("enough bought: Buy turns off", not bbuy.enabled and line("Buy") == "Bought all you want", line("Buy"))
+-- Pressing Sell when there's nothing to sell does nothing (it never searches or buys instead).
+local before = count("SendSearchQuery") + count("PlaceBid")
+click(bsell)
+expect("Sell with nothing to sell makes no call", count("SendSearchQuery") + count("PlaceBid") == before)
 -- Mine sold; someone listed at 1s 45c. Post one stack just under them (above break-even, 95c).
 containers[1] = { { itemID = 5000, stackCount = 1 } }
-click(fbtn)
+click(bsearch)
 ahItems[5000] = { { auctionID = 31, buyoutAmount = 145, quantity = 1 } }
 fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
-expect("posts under the cheaper listing", fbtn.text == "Post 1 at " .. ns.FormatMoney(144), fbtn.text)
+expect("Sell posts under the cheaper listing", bsell.enabled and line("Sell") == "1 at " .. ns.FormatMoney(144), line("Sell"))
 local posts = count("PostItem")
-click(fbtn)
+click(bsell)
 local pa = callArgs.PostItem
 expect("one PostItem: 24h, one auction, stack buyout", count("PostItem") == posts + 1 and pa[1].bag == 1 and pa[2] == 2
     and pa[3] == 1 and pa[5] == 144)
-expect("after posting, search to see it", fbtn.text == "Search", fbtn.text)
--- Undercut: cancel mine first.
-click(fbtn)
+expect("after posting, search to see it", not bsell.enabled and line("Sell") == "Search first", line("Sell"))
+-- Undercut: Sell cancels mine first.
+click(bsearch)
 ahItems[5000] = { { auctionID = 32, buyoutAmount = 120, quantity = 1 },
                   { auctionID = 33, buyoutAmount = 144, quantity = 1, containsOwnerItem = true } }
 fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
-expect("undercut: cancel mine", fbtn.text:find("^Cancel mine") ~= nil, fbtn.text)
+expect("undercut: Sell cancels mine", line("Sell"):find("cancel mine") ~= nil, line("Sell"))
 local cancels = count("CancelAuction")
-click(fbtn)
+click(bsell)
 expect("one CancelAuction for my auction", count("CancelAuction") == cancels + 1 and callArgs.CancelAuction[1] == 33)
 -- A listing under the floor: no post, says why.
-click(fbtn)
+click(bsearch)
 ahItems[5000] = { { auctionID = 34, buyoutAmount = 50, quantity = 1, containsOwnerItem = false } }
 containers[1] = { { itemID = 5000, stackCount = 1 } }
 fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
-expect("under the floor: doesn't post", fbtn.text:find("^Search again") ~= nil and GoldmineFlip.info.text:find("floor") ~= nil, fbtn.text)
+expect("under the floor: doesn't post", not bsell.enabled and line("Sell"):find("floor") ~= nil, line("Sell"))
 -- Old results aren't bought from. (Not advance(): that would fire Market.lua's debounced owned-auction query.)
+fe.want = 10
 F.live[5000].at = GetTime() - 20
 F.Refresh()
-expect("stale results: search again first", fbtn.text == "Search", fbtn.text)
--- Commodities: quote, then confirm only within the price.
+expect("stale results: search again first", not bbuy.enabled and line("Buy") == "Search first", line("Buy"))
+fe.want = 3
+-- Commodities: quote, then confirm only within the price, all on Buy.
 F.Add(210930, { buy = 400000, want = 10, sell = 500000 })
-click(fbtn)
+click(bsearch)
 ahCommodity[210930] = { { unitPrice = 390000, quantity = 4 }, { unitPrice = 400000, quantity = 50 }, { unitPrice = 450000, quantity = 9 } }
 fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
-expect("commodity: buy up to the quantity at or under the price", fbtn.text:find("^Buy 10 at") ~= nil, fbtn.text)
-click(fbtn)
+expect("commodity: buy up to the quantity at or under the price", line("Buy"):find("^10 at") ~= nil, line("Buy"))
+click(bbuy)
 expect("quote asked for 10", callArgs.StartCommoditiesPurchase[1] == 210930 and callArgs.StartCommoditiesPurchase[2] == 10)
 fire("COMMODITY_PRICE_UPDATED", 460000, 4600000)
-expect("quote over the price: release, no confirm", fbtn.text:find("^Release") ~= nil, fbtn.text)
-click(fbtn)
-click(fbtn) -- search
+expect("quote over the price: release, no confirm", line("Buy"):find("release") ~= nil, line("Buy"))
+click(bbuy)
+click(bsearch)
 fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
-click(fbtn) -- quote
+click(bbuy) -- quote
 fire("COMMODITY_PRICE_UPDATED", 396000, 3960000)
-expect("quote within the price: confirm", fbtn.text:find("^Confirm 10") ~= nil, fbtn.text)
+expect("quote within the price: confirm", line("Buy"):find("^Confirm 10") ~= nil, line("Buy"))
 local confirms = count("ConfirmCommoditiesPurchase")
-click(fbtn)
+click(bbuy)
 expect("confirm buys the quoted amount", count("ConfirmCommoditiesPurchase") == confirms + 1 and callArgs.ConfirmCommoditiesPurchase[2] == 10)
 fire("COMMODITY_PURCHASE_SUCCEEDED")
 expect("commodity buy counted", F.Get(210930).bought == 10 and F.Get(210930).paid == 3960000)
-expect("key binding runs the same press", GoldmineFlip_Next == F.Press and BINDING_NAME_GOLDMINE_FLIP_NEXT ~= nil)
+expect("labels never changed", labels())
+expect("a key binding per button", BINDING_NAME_GOLDMINE_FLIP_SEARCH and BINDING_NAME_GOLDMINE_FLIP_BUY and BINDING_NAME_GOLDMINE_FLIP_SELL
+    and GoldmineFlip_Buy ~= nil and GoldmineFlip_Next == nil)
 expect("buys and posts logged", #GoldmineDB.flipLog >= 5)
 F.Remove(210930)
 F.Remove(5000)
