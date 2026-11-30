@@ -1198,7 +1198,18 @@ click(bbuy)
 expect("confirm buys the quoted amount", count("ConfirmCommoditiesPurchase") == confirms + 1 and callArgs.ConfirmCommoditiesPurchase[2] == 10)
 fire("COMMODITY_PURCHASE_SUCCEEDED")
 expect("commodity buy counted", F.Get(210930).bought == 10 and F.Get(210930).paid == 3960000)
-expect("labels never changed", labels())
+-- Search & Buy: searches when there's nothing to buy, buys when there is; one call per press.
+local bsnipe = B.snipe
+F.Get(210930).want = 20
+click(bsnipe)
+expect("Search & Buy searches when results are stale", count("SendSearchQuery") > 0 and callArgs.SendSearchQuery[1].itemID == 210930
+    and bsnipe.text == "Search & Buy")
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+local q0 = count("StartCommoditiesPurchase")
+click(bsnipe)
+expect("then quotes", count("StartCommoditiesPurchase") == q0 + 1 and callArgs.StartCommoditiesPurchase[2] == 10)
+fire("COMMODITY_PRICE_UNAVAILABLE")
+expect("labels never changed", labels() and bsnipe.text == "Search & Buy" and GoldmineFlip_SearchBuy ~= nil)
 expect("a key binding per button", BINDING_NAME_GOLDMINE_FLIP_SEARCH and BINDING_NAME_GOLDMINE_FLIP_BUY and BINDING_NAME_GOLDMINE_FLIP_SELL
     and GoldmineFlip_Buy ~= nil and GoldmineFlip_Next == nil)
 expect("buys and posts logged", #GoldmineDB.flipLog >= 4)

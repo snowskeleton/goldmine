@@ -159,7 +159,7 @@ function F.Steps(e)
     local L = Live(e.item)
     if not F.ctx.ah then
         local s = { text = "Open the auction house" }
-        return { search = s, buy = s, sell = s }
+        return { search = s, buy = s, sell = s, snipe = s }
     end
     local now = GetTime()
     local fresh = L.rows and now - (L.at or 0) <= STALE
@@ -169,6 +169,8 @@ function F.Steps(e)
     else out.search = { text = "Not searched yet", run = "search" } end
     out.buy = F.BuyStep(e, L, fresh)
     out.sell = F.SellStep(e, L)
+    -- Search & Buy: whichever of the two has something to do, Buy first. Still one call per press.
+    out.snipe = out.buy.run and out.buy or out.search
     return out
 end
 
@@ -320,10 +322,12 @@ end
 function GoldmineFlip_Search() F.Press("search") end
 function GoldmineFlip_Buy() F.Press("buy") end
 function GoldmineFlip_Sell() F.Press("sell") end
+function GoldmineFlip_SearchBuy() F.Press("snipe") end
 BINDING_HEADER_GOLDMINE = "Goldmine"
 BINDING_NAME_GOLDMINE_FLIP_SEARCH = "Flip: search"
 BINDING_NAME_GOLDMINE_FLIP_BUY = "Flip: buy"
 BINDING_NAME_GOLDMINE_FLIP_SELL = "Flip: sell"
+BINDING_NAME_GOLDMINE_FLIP_SEARCHBUY = "Flip: search & buy"
 
 ---------------------------------------------------------------------------
 -- Events: only read results. Nothing here calls a protected function.
@@ -489,7 +493,7 @@ end
 
 local function Build()
     local f = CreateFrame("Frame", "GoldmineFlip", UIParent, "BasicFrameTemplateWithInset")
-    f:SetSize(580, 500)
+    f:SetSize(580, 540)
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -566,6 +570,9 @@ local function Build()
         b:SetScript("OnClick", function() F.Press(which) end)
         f.buttons[which] = b
     end
+    f.buttons.snipe = Button(f, 292, 30, "Search & Buy")
+    f.buttons.snipe:SetPoint("BOTTOMLEFT", 14, 50)
+    f.buttons.snipe:SetScript("OnClick", function() F.Press("snipe") end)
 
     -- The listings, like the AH's own list: cheapest first, yours and the ones you'd buy marked.
     local x0 = 322
@@ -709,6 +716,7 @@ function F.Refresh()
         info[#info + 1] = ("%s%s:|r %s"):format(st.run and "|cffffd100" or "|cff999999", name, st.text)
         if st.run then ui.buttons[which]:Enable() else ui.buttons[which]:Disable() end
     end
+    if steps.snipe.run then ui.buttons.snipe:Enable() else ui.buttons.snipe:Disable() end
     info[#info + 1] = "|cff999999Bind keys: Esc > Options > Keybindings > Goldmine.|r"
     ui.info:SetText(table.concat(info, "\n"))
     RefreshList(sel, steps)

@@ -350,7 +350,7 @@ until they're gone, and buy anyone else's new 8s listings along the way.
   market value from Data.lua when it has one. Click a row to select it. The list is kept in
   SavedVariables, with how many you've bought and what you paid.
 - **Three buttons, one AH call per press.** **Search**, **Buy** and **Sell** each do one job and
-  never change; each has a key binding (**Goldmine → Flip: search / buy / sell**, under Esc →
+  never change; each has a key binding (**Goldmine → Flip: search / buy / sell / search & buy**, under Esc →
   Options → Keybindings). The window shows what each would do next and greys out the ones with
   nothing to do, so a press never does something you didn't mean:
   - **Search** searches the selected item. Buy needs results under 15 seconds old.
@@ -363,6 +363,9 @@ until they're gone, and buy anyone else's new 8s listings along the way.
     those terms is ignored the moment it arrives (and said so in chat); search and Buy again.
   - **Sell** posts one stack (your stack size, or what's left in your bags) at your sell price,
     whatever else is listed: no undercutting, no cancelling, no search needed.
+  - **Search & Buy** (the wide button above them, with its own key binding) does Buy when Buy has
+    something to do and Search otherwise, so you can mash one key to search, buy whatever comes up
+    at your price, confirm, and search again. Still one AH call per press.
   Nothing searches, buys, posts or cancels on its own: WoW allows addons one AH action per hardware
   press, and Goldmine never chains them.
 - **Listings**: the right half of the window lists the last search like the AH does, cheapest
