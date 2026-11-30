@@ -1077,10 +1077,31 @@ expect("money parsing", F.ParseMoney("8s") == 800 and F.ParseMoney("1g 20s") == 
     and F.ParseMoney("8s50c") == 850 and F.ParseMoney("1s50") == 150 and F.ParseMoney("74c") == 74 and F.ParseMoney("lots") == nil and F.ParseMoney("") == nil)
 expect("item parsing", F.ParseItem("|cffffffff|Hitem:5000::::|h[Thing]|h|r") == 5000 and F.ParseItem(" 1710 ") == 1710)
 fire("AUCTION_HOUSE_CLOSED")
+ChatFrameUtil = { InsertLink = function() return false end }
+function HandleModifiedItemClick() end
+function IsModifiedClick() return true end
 SlashCmdList.GOLDMINE("flip |cffffffff|Hitem:5000::::|h[Thing]|h|r 1s 3 1s50")
 local fe = F.Get(5000)
 expect("/goldmine flip adds the linked item with buy, qty and sell", fe and fe.buy == 100 and fe.want == 3 and fe.sell == 150
     and GoldmineFlip and GoldmineFlip:IsShown(), fe and (tostring(fe.buy) .. " " .. tostring(fe.want) .. " " .. tostring(fe.sell)))
+-- Shift-clicked links reach the box through ChatFrameUtil.InsertLink (newer clients) or
+-- HandleModifiedItemClick, while it has focus; dragging an item onto it adds it.
+ChatFrameUtil.InsertLink("|cffffffff|Hitem:6000::::|h[Other]|h|r")
+expect("no focus: a shift-clicked link stays out of the box", (GoldmineFlip.add.text or "") == "", GoldmineFlip.add.text)
+GoldmineFlip.add.HasFocus = function() return true end
+ChatFrameUtil.InsertLink("|cffffffff|Hitem:6000::::|h[Other]|h|r")
+expect("focused: ChatFrameUtil.InsertLink fills the box", GoldmineFlip.add.text == "|cffffffff|Hitem:6000::::|h[Other]|h|r")
+GoldmineFlip.add:SetText("")
+HandleModifiedItemClick("|cffffffff|Hitem:6000::::|h[Other]|h|r")
+expect("focused: a modified item click fills the box", GoldmineFlip.add.text == "|cffffffff|Hitem:6000::::|h[Other]|h|r")
+GoldmineFlip.add.HasFocus = nil
+GoldmineFlip.add:SetText("")
+GetCursorInfo = function() return "item", 6000, "|cffffffff|Hitem:6000::::|h[Other]|h|r" end
+ClearCursor = function() GetCursorInfo = function() end end
+F.TakeDrag()
+expect("dragging an item onto the box adds it", F.Get(6000) ~= nil and F.Get(6000).name == "Other")
+F.Remove(6000)
+ns.db.flips.sel = 5000
 local fbtn = GoldmineFlip.action
 expect("needs the AH", not fbtn.enabled and fbtn.text == "Open the auction house", fbtn.text)
 fire("AUCTION_HOUSE_SHOW")

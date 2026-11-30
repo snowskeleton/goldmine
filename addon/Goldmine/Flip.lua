@@ -439,6 +439,8 @@ end
 ---------------------------------------------------------------------------
 
 local ui
+local addFocusLost = -10 -- when the add box last lost focus (see F.TakeLink)
+local TakeDrag, HookLinks
 
 local function Text(parent, template)
     local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlightSmall")
@@ -525,12 +527,16 @@ local function Build()
     f.add = Edit(f, 220)
     f.add:SetPoint("TOPLEFT", 16, -32)
     f.add:SetScript("OnEnterPressed", AddFromBox)
+    f.add:SetScript("OnEditFocusLost", function() addFocusLost = GetTime() end)
+    f.add:SetScript("OnReceiveDrag", function() TakeDrag() end)
+    f.add:SetScript("OnMouseUp", function() TakeDrag() end)
+    f:SetScript("OnReceiveDrag", function() TakeDrag() end)
     f.addButton = Button(f, 60, 22, "Add")
     f.addButton:SetPoint("LEFT", f.add, "RIGHT", 6, 0)
     f.addButton:SetScript("OnClick", AddFromBox)
     f.addHint = Text(f)
     f.addHint:SetPoint("TOPLEFT", 14, -54)
-    f.addHint:SetText("|cff999999Shift-click an item into the box, or type an id.|r")
+    f.addHint:SetText("|cff999999Click the box, then shift-click an item; or drag one onto it; or type an id.|r")
 
     f.rows = {}
     for i = 1, ROWS do
@@ -636,6 +642,7 @@ function F.Refresh()
 end
 
 function F.Show()
+    HookLinks()
     ui = ui or Build()
     F.ui = ui
     Anchor(ui)
@@ -662,11 +669,42 @@ ns.commands.flip = function(arg)
 end
 
 -- A shift-clicked item goes into the add box while it has focus.
-if hooksecurefunc and ChatEdit_InsertLink then
-    hooksecurefunc("ChatEdit_InsertLink", function(link)
-        if ui and ui.add and ui.add.HasFocus and ui.add:HasFocus() and link then ui.add:SetText(link) end
-    end)
+-- Shift-clicked items: newer clients send links through ChatFrameUtil.InsertLink and may not call
+-- the old ChatEdit_InsertLink global at all, so hook every route there is. The box takes a link
+-- while it has focus, or just lost it (the click that made the link can take it away).
+function F.TakeLink(link)
+    if not (ui and ui:IsShown() and type(link) == "string" and link:find("item:")) then return false end
+    local focused = ui.add.HasFocus and ui.add:HasFocus()
+    if not focused and GetTime() - addFocusLost > 1 then return false end
+    ui.add:SetText(link)
+    if ui.add.SetFocus then ui.add:SetFocus() end
+    return true
 end
+
+local hooked = false
+function HookLinks()
+    if hooked or not hooksecurefunc then return end
+    hooked = true
+    if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", F.TakeLink) end
+    if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", F.TakeLink) end
+    if HandleModifiedItemClick then
+        hooksecurefunc("HandleModifiedItemClick", function(link)
+            if IsModifiedClick == nil or IsModifiedClick("CHATLINK") then F.TakeLink(link) end
+        end)
+    end
+end
+
+-- Dragging an item from your bags onto the box (or the window) works too.
+function TakeDrag()
+    if not GetCursorInfo then return end
+    local kind, _, link = GetCursorInfo()
+    if kind == "item" and link then
+        ClearCursor()
+        ui.add:SetText(link)
+        AddFromBox()
+    end
+end
+F.TakeDrag = TakeDrag
 
 local frame = CreateFrame("Frame")
 frame:SetScript("OnEvent", function(_, event, ...)

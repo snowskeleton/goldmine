@@ -343,7 +343,8 @@ an item in it, or with `/goldmine flip`; drag it anywhere). It's for flips like:
 goes for 10s, a pile is listed at 8s; buy all the 8s ones, post them back a stack at a time at 10s
 until they're gone, and buy anyone else's new 8s listings along the way.
 
-- **Your list**: shift-click an item into the box (or type its id) and press Add, then set
+- **Your list**: click the box and shift-click an item (from your bags, the AH or chat), drag an
+  item from your bags onto it, or type its id, and press Add; then set
   **Buy at or below** (per unit), **Buy up to** (units, in all), **Sell at**, **Post stacks of**,
   and optionally **Never post under** (default: your break-even after the 5% cut, else your buy
   price). Prices are `8s`, `1g 20s`, `8s50c`, or bare silver (`3.74`). Sell starts at the server's
@@ -480,8 +481,9 @@ Task queue (retail), untested against a live client:
 - `C_Container.UseContainerItem` attaches a stack with the Send Mail tab open and sells it at a merchant.
   An attached stack shows as `isLocked` in the bag.
 - None of these calls is blocked as protected when it's made from the queue's own buttons.
-- Flip window: anchoring beside `AuctionHouseFrame`, the shift-click hook on `ChatEdit_InsertLink`
-  filling the add box, the key binding (`Bindings.xml`) counting as a hardware press for
+- Flip window: anchoring beside `AuctionHouseFrame`, shift-click filling the add box (hooked on
+  `ChatFrameUtil.InsertLink`, `ChatEdit_InsertLink` and `HandleModifiedItemClick`, whichever the
+  client has), dropping a dragged item on it, the key binding (`Bindings.xml`) counting as a hardware press for
   `PlaceBid`/`ConfirmCommoditiesPurchase`/`PostItem`/`CancelAuction`, and `PostItem(loc, 24h, 1, nil,
   unit x stack)` posting a whole stack of a non-commodity item.
 - Forever: that a Flip page buy order (an item-auction buy) searches, lists each auction's
