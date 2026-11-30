@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import account as acct, auth, db, journal, ledger, lots, marketdata as md, risk, sim, tasks
+from . import account as acct, auth, db, flips, journal, ledger, lots, marketdata as md, risk, sim, tasks
 from .auth import User
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -269,6 +269,20 @@ TOOLS = [
           "breed/quality/level or gear bonus set (negative variant, described by variant_label).",
           {"market": _market, "items": _items}, ["market", "items"],
           lambda conn, market, items: md.current_prices(conn, market, items)),
+    _tool("get_listings", "Open listings",
+          "One item's open listings as of the market's latest snapshot, cheapest first, grouped by unit price and "
+          "stack size: unit_price (copper), stack, auctions, units, and running cum_units / cum_cost, i.e. what "
+          "buying out everything up to that price costs. first_seen = when the oldest of them was posted. Item: id, "
+          "name, or a pasted in-game link.",
+          {"market": _market, "item": {"type": ["integer", "string"]}}, ["market", "item"],
+          lambda conn, market, item: md.listings(conn, market, md.parse_item_input(str(item)))),
+    _tool("get_flips", "Flip desk",
+          "The flips you planned and track on the web UI's Flip page: market, item, plan (buy_max, sell, stack, "
+          "deposit, ...: copper), paper, status active/done, and the events logged in game order: buy (qty, price), "
+          "post (id, qty, price), sold / cancel / expired (post = the post's id).",
+          {"status": {"type": "string", "enum": list(flips.STATUSES)},
+           "limit": {"type": "integer", "minimum": 1, "maximum": flips.MAX_FLIPS, "default": 50}},
+          [], lambda conn, **kw: {"flips": flips.list_flips(conn, **kw)}, user_db=True),
     _tool("get_region_prices", "Region prices",
           "One realm's prices next to the rest of the region's for the same items. Bigger auction houses list "
           "much cheaper (US retail: doubling a realm's listings takes prices to ~70%), so region_expected is "

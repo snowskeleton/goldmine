@@ -121,6 +121,28 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual((wool["item_id"], wool["min_price"], wool["quantity"], wool["depth5"]), (WOOL, 20, 7, 1))
         self.assertEqual((missing["listed"], missing["quantity"], missing["min_price"]), (False, 0, None))
 
+    def test_listings(self):
+        r = md.listings(self.conn, "us-testrealm", WOOL)
+        self.assertEqual((r["as_of"], r["units"]), (T0 + 3 * HOUR, 7))
+        self.assertEqual([(x["unit_price"], x["stack"], x["auctions"], x["cum_units"], x["cum_cost"]) for x in r["listings"]],
+                         [(20, 1, 1, 1, 20), (100, 6, 1, 7, 620)])
+        self.assertEqual(r["listings"][0]["first_seen"], T0 + 3 * HOUR)
+        self.assertEqual(md.listings(self.conn, "us-testrealm", LINEN)["listings"][0]["stack"], 15)  # after the partial buy
+        link = "|cffffffff|Hitem:2592::::::::60:::::|h[Wool Cloth]|h|r"
+        self.assertEqual(self.get("/api/v1/market/listings", market="us-testrealm", item=link)["item_id"], WOOL)
+
+    def test_parse_item_input(self):
+        self.assertEqual(md.parse_item_input("|cff1eff00|Hitem:2589:0:0|h[Linen Cloth]|h|r"), "2589")
+        self.assertEqual(md.parse_item_input("  [Wool Cloth] "), "Wool Cloth")
+        self.assertEqual(md.parse_item_input("4306"), "4306")
+
+    def test_flip_item(self):
+        r = md.flip_item(self.conn, "us-testrealm", "[Wool Cloth]")
+        self.assertEqual((r["item_id"], r["game"], r["current"]["min_price"]), (WOOL, "retail", 20))
+        self.assertEqual(len(r["listings"]), 2)
+        self.assertTrue(r["daily"] and r["daily"][-1]["min_price"] == 20)
+        self.assertEqual(r["tsm"], {})
+
     def test_history_raw_carries_state_forward(self):
         r = md.price_history(self.conn, "us-testrealm", "Linen", since=T0, until=T0 + 3 * HOUR, resolution="raw")
         rows = r["rows"]
@@ -203,7 +225,8 @@ class MarketDataTests(unittest.TestCase):
                                       "journal_write", "journal_read",
                                       "get_account", "get_inventory", "get_owned_auctions", "get_ledger",
                                       "get_recipes", "get_craft_results", "get_token_price", "get_item_info",
-                                      "get_auction_mail", "get_crafting_orders", "get_risk_status", "get_paper_scorecard"})
+                                      "get_auction_mail", "get_crafting_orders", "get_risk_status", "get_paper_scorecard",
+                                      "get_listings", "get_flips"})
         self.assertEqual({n for n, t in tools.items() if not t["annotations"]["readOnlyHint"]},
                          {"publish_plan", "journal_write"})
         res = self.rpc("tools/call", {"name": "get_price_history", "arguments": {
