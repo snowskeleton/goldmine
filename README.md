@@ -13,6 +13,7 @@ addon/Goldmine/
   Advice.lua      price tooltips, /goldmine crafts, /goldmine deals (from Data.lua)
   Data.lua        downloaded from the server by `goldmine.py push` (not in git; the addon works without it)
   TaskQueue.lua   the trader's task queue window, /goldmine tasks (from Tasks.lua)
+  Flip.lua        the flip window beside the AH, /goldmine flip (Bindings.xml: its key binding)
   Browser.lua     the data window (/goldmine): everything above, a tab per kind of data
   Tasks.lua       the active trader plan, downloaded by `goldmine.py push` (not in git; optional like Data.lua)
 server/           Goldmine server (Docker): does all the work and stores everything
@@ -115,6 +116,7 @@ product in the install's `.build.info`: `1.60.1` -> `16001`).
 | `/goldmine stats` | number of stored entries, oldest entry |
 | `/goldmine debug` | print every money change as it happens (good for checking labels) |
 | `/goldmine prune <days>` | drop old entries from SavedVariables. **Sync first.** |
+| `/goldmine flip [item link] [buy] [qty] [sell]` | show the flip window, optionally adding an item (e.g. `/goldmine flip [Breath of Wind] 8s 40 10s`); see [Flipping in game](#flipping-in-game) |
 | `/goldmine tasks` | show/hide the trader's task queue (opens by itself at the AH, mailbox, a merchant or a profession window when it has tasks there) |
 
 **The data window** (`/goldmine`, Esc closes it, drag to move) shows everything the addon has
@@ -334,9 +336,40 @@ namespaces exist (Forever's is `dynamic-forever-us`) and `python -m goldmine_ser
 `docker compose -f server/docker-compose.yml exec goldmine`.) Until the API serves Forever,
 browsing the AH in game is the price source.
 
+## Flipping in game
+
+The **flip window** (`Flip.lua`) sits beside the auction house (it opens with the AH once you have
+an item in it, or with `/goldmine flip`; drag it anywhere). It's for flips like: an item normally
+goes for 10s, a pile is listed at 8s; buy all the 8s ones, post them back a stack at a time at 10s
+until they're gone, and buy anyone else's new 8s listings along the way.
+
+- **Your list**: shift-click an item into the box (or type its id) and press Add, then set
+  **Buy at or below** (per unit), **Buy up to** (units, in all), **Sell at**, **Post stacks of**,
+  and optionally **Never post under** (default: your break-even after the 5% cut, else your buy
+  price). Prices are `8s`, `1g 20s`, `8s50c`, or bare silver (`3.74`). Sell starts at the server's
+  market value from Data.lua when it has one. Click a row to select it. The list is kept in
+  SavedVariables, with how many you've bought and what you paid.
+- **One button, one AH call per press.** The big button (and the key binding **Goldmine → Flip:
+  next step**, under Esc → Options → Keybindings) does the next thing for the selected item, and
+  its label says what that is:
+  1. **Search** (results older than 15 seconds are searched again before buying from them),
+  2. **Buy** the cheapest listing at or under your price that isn't yours, while you still want
+     more: one auction per press for item auctions, without searching again in between; for
+     commodities a quote for everything at or under your price (up to what you still want), then
+     **Confirm**, which only turns on when the quote is within your price,
+  3. **Cancel mine** when someone undercut your auction and you can still post above your floor,
+  4. **Post** one stack at your sell price, or 1c under a cheaper listing that isn't yours (never
+     under your floor), when none of yours is up front,
+  5. otherwise **Search again**, to catch new cheap listings or see whether yours sold.
+  Tap the key to keep cycling. Nothing searches, buys, posts or cancels on its own: WoW allows
+  addons one AH action per hardware press, and Goldmine never chains them.
+- What you buy and what you cancel arrive by mail; take them out to post them. Buys, posts and
+  cancels are logged to `GoldmineDB.flipLog` and uploaded with the rest.
+
 ## Flip desk
 
-The web UI's **Flip** page helps with quick flips: buy the cheap layer of an item, then repost it
+The web UI's **Flip** page is for planning and keeping score away from the game (the trading itself
+happens in the [flip window](#flipping-in-game)): buy the cheap layer of an item, then repost it
 one stack at a time just under the next listing up, reposting whenever someone undercuts you.
 
 - **Load an item**: pick the market (your characters' markets come first, marked ★) and paste an
@@ -447,6 +480,10 @@ Task queue (retail), untested against a live client:
 - `C_Container.UseContainerItem` attaches a stack with the Send Mail tab open and sells it at a merchant.
   An attached stack shows as `isLocked` in the bag.
 - None of these calls is blocked as protected when it's made from the queue's own buttons.
+- Flip window: anchoring beside `AuctionHouseFrame`, the shift-click hook on `ChatEdit_InsertLink`
+  filling the add box, the key binding (`Bindings.xml`) counting as a hardware press for
+  `PlaceBid`/`ConfirmCommoditiesPurchase`/`PostItem`/`CancelAuction`, and `PostItem(loc, 24h, 1, nil,
+  unit x stack)` posting a whole stack of a non-commodity item.
 - Forever: that a Flip page buy order (an item-auction buy) searches, lists each auction's
   per-unit price and buys one stack per click with `PlaceBid` on Forever's auction house.
 
