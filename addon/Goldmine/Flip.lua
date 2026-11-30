@@ -1,9 +1,9 @@
 -- Goldmine flips: a window beside the auction house for flipping. You keep a list of items, each
--- with a buy-below price, how many to buy in all, the price to sell at and a stack size. One
--- button (also a key binding, "Goldmine: flip next step") does the next thing for the selected
--- item, one AH call per press:
---   search -> buy the cheapest listing at or under your price (until you have enough) ->
---   cancel your auction if someone undercut it -> post one stack at your price -> search again.
+-- with a buy-below price, how many to buy in all, the price to sell at and a stack size. Three
+-- buttons that never change jobs (each also a key binding) work on the selected item, one AH call
+-- per press: Search; Buy the cheapest listing at or under your price (until you have enough);
+-- Sell one stack at your price (cancelling yours first if someone undercut it). The listings
+-- show beside them like the AH's own list.
 -- Posting one stack at a time keeps you at the front; pressing again picks up new cheap listings.
 --
 -- One press is one protected action, by a human: nothing here searches, buys, posts or cancels
@@ -15,6 +15,7 @@ local STALE = 15            -- seconds before search results are too old to buy 
 local ERROR_GRACE = 5       -- seconds an AH error can undo the press before it
 local DURATIONS = { [12] = 1, [24] = 2, [48] = 3 }
 local ROWS = 7
+local LIST_ROWS = 24        -- listings shown at once in the AH-style list (scroll for more)
 local CUT = 0.05
 
 local F = { ctx = {}, live = {} }
@@ -523,7 +524,7 @@ end
 
 local function Build()
     local f = CreateFrame("Frame", "GoldmineFlip", UIParent, "BasicFrameTemplateWithInset")
-    f:SetSize(320, 500)
+    f:SetSize(580, 500)
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -600,8 +601,94 @@ local function Build()
         b:SetScript("OnClick", function() F.Press(which) end)
         f.buttons[which] = b
     end
+
+    -- The listings, like the AH's own list: cheapest first, yours and the ones you'd buy marked.
+    local x0 = 322
+    local div = f:CreateTexture(nil, "ARTWORK")
+    div:SetColorTexture(1, 1, 1, 0.12)
+    div:SetPoint("TOPLEFT", x0 - 6, -30)
+    div:SetSize(1, 460)
+    f.listHead = Text(f, "GameFontNormal")
+    f.listHead:SetPoint("TOPLEFT", x0, -32)
+    f.listHead:SetWidth(246)
+    local COLS = { { "Price", 0, 92, "RIGHT" }, { "Qty", 96, 44, "RIGHT" }, { "Total", 144, 44, "RIGHT" }, { "", 196, 54, "LEFT" } }
+    for _, c in ipairs(COLS) do
+        local h = Text(f)
+        h:SetPoint("TOPLEFT", x0 + c[2], -52)
+        h:SetWidth(c[3])
+        h:SetJustifyH(c[4])
+        h:SetText("|cff999999" .. c[1] .. "|r")
+    end
+    f.listRows, f.listOffset = {}, 0
+    for i = 1, LIST_ROWS do
+        local row = CreateFrame("Frame", nil, f)
+        row:SetSize(250, 16)
+        row:SetPoint("TOPLEFT", x0 - 2, -66 - (i - 1) * 17)
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.cols = {}
+        for j, c in ipairs(COLS) do
+            local fs = Text(row)
+            fs:SetPoint("LEFT", c[2] + 2, 0)
+            fs:SetWidth(c[3])
+            fs:SetJustifyH(c[4])
+            row.cols[j] = fs
+        end
+        f.listRows[i] = row
+    end
+    f.listMore = Text(f)
+    f.listMore:SetPoint("TOPLEFT", x0, -66 - LIST_ROWS * 17 - 2)
+    f:EnableMouseWheel(true)
+    f:SetScript("OnMouseWheel", function(_, delta)
+        f.listOffset = math.max(0, f.listOffset - delta * 4)
+        F.Refresh()
+    end)
     f:Hide()
     return f
+end
+
+-- The listings for the selected item as display rows: { unit, qty, total, note, color }.
+function F.ListRows(e, steps)
+    local L = Live(e.item)
+    local out, total = {}, 0
+    local next = steps and steps.buy.run == "bid" and steps.buy.row
+    for _, r in ipairs(L.rows or {}) do
+        total = total + r.qty
+        local note, color
+        if r.mine then note, color = "Yours", { 0.4, 0.75, 1, 0.18 }
+        elseif r == next then note, color = "> Buy", { 0.2, 1, 0.2, 0.35 }
+        elseif e.buy and r.unit <= e.buy then note, color = "Cheap", { 0.2, 1, 0.2, 0.15 } end
+        out[#out + 1] = { unit = r.unit, qty = r.qty, total = total, note = note or "", color = color }
+    end
+    return out
+end
+
+local function RefreshList(sel, steps)
+    local L = sel and Live(sel.item) or {}
+    local rows = sel and F.ListRows(sel, steps) or {}
+    if not sel then ui.listHead:SetText("Listings")
+    elseif L.searching then ui.listHead:SetText("Listings: searching...")
+    elseif not L.rows then ui.listHead:SetText("Listings: press Search")
+    else
+        local age = math.floor(GetTime() - (L.at or GetTime()))
+        ui.listHead:SetText(("Listings: %d  %s%ds ago|r"):format(#rows, age > STALE and "|cffff6060" or "|cff999999", age))
+    end
+    ui.listOffset = math.min(ui.listOffset, math.max(#rows - LIST_ROWS, 0))
+    for i, row in ipairs(ui.listRows) do
+        local r = rows[i + ui.listOffset]
+        if r then
+            row.cols[1]:SetText(Money(r.unit))
+            row.cols[2]:SetText(tostring(r.qty))
+            row.cols[3]:SetText("|cff999999" .. r.total .. "|r")
+            row.cols[4]:SetText(r.note)
+            if r.color then row.bg:SetColorTexture(unpack(r.color)) else row.bg:SetColorTexture(0, 0, 0, 0) end
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+    local below = #rows - LIST_ROWS - ui.listOffset
+    ui.listMore:SetText(below > 0 and ("|cff999999%d more (scroll)|r"):format(below) or "")
 end
 
 local function MoneyText(c) return c and ns.FormatMoney(c):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") or "" end
@@ -627,6 +714,7 @@ function F.Refresh()
         for _, box in ipairs(ui.fields) do box:Hide() end
         ui.remove:Hide()
         for _, b in pairs(ui.buttons) do b:Disable() end
+        RefreshList(nil)
         return
     end
     ui.title:SetText(sel.name or ItemName(sel.item))
@@ -658,6 +746,7 @@ function F.Refresh()
     end
     info[#info + 1] = "|cff999999Bind keys: Esc > Options > Keybindings > Goldmine.|r"
     ui.info:SetText(table.concat(info, "\n"))
+    RefreshList(sel, steps)
 end
 
 function F.Show()

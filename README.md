@@ -365,6 +365,10 @@ until they're gone, and buy anyone else's new 8s listings along the way.
     still post above your floor, it cancels yours first; the next Sell after a search reposts.
   Nothing searches, buys, posts or cancels on its own: WoW allows addons one AH action per hardware
   press, and Goldmine never chains them.
+- **Listings**: the right half of the window lists the last search like the AH does, cheapest
+  first: unit price, quantity, running total of units, and a tag: **> Buy** on the auction Buy
+  takes next, **Cheap** on others at or under your buy price, **Yours** on your own. The header
+  says how old the search is (red once it's too old to buy from). Scroll with the mouse wheel.
 - What you buy and what you cancel arrive by mail; take them out to post them. Buys, posts and
   cancels are logged to `GoldmineDB.flipLog` and uploaded with the rest.
 

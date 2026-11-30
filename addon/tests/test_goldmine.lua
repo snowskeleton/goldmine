@@ -1121,6 +1121,11 @@ ahItems[5000] = {
 }
 fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
 expect("Buy: the cheapest listing under the price", bbuy.enabled and line("Buy"):find("^1 for") ~= nil, line("Buy"))
+local lr = GoldmineFlip.listRows
+expect("listings: cheapest first, the Buy target and yours marked", lr[1].shown and lr[1].cols[2].text == "1"
+    and lr[1].cols[4].text == "> Buy" and lr[2].cols[4].text == "Cheap" and lr[2].cols[3].text:find("3") ~= nil
+    and lr[3].cols[4].text == "Yours" and lr[4].cols[4].text == "" and not lr[5].shown
+    and GoldmineFlip.listHead.text:find("Listings: 4") ~= nil, GoldmineFlip.listHead.text)
 expect("Sell has nothing to post", not bsell.enabled and line("Sell") == "Nothing in bags to post", line("Sell"))
 local bids = count("PlaceBid")
 click(bbuy)
