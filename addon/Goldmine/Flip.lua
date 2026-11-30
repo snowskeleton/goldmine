@@ -2,7 +2,7 @@
 -- with a buy-below price, how many to buy in all, the price to sell at and a stack size. Three
 -- buttons that never change jobs (each also a key binding) work on the selected item, one AH call
 -- per press: Search; Buy the cheapest listing at or under your price (until you have enough);
--- Sell one stack at your price (cancelling yours first if someone undercut it). The listings
+-- Sell one stack at your sell price, whatever else is listed. The listings
 -- show beside them like the AH's own list.
 -- Posting one stack at a time keeps you at the front; pressing again picks up new cheap listings.
 --
@@ -91,7 +91,7 @@ end
 function F.Add(item, fields)
     local e = F.Get(item)
     if not e then
-        e = { item = item, bought = 0, paid = 0, posted = 0, stack = 20, undercut = 1, added = time() }
+        e = { item = item, bought = 0, paid = 0, posted = 0, stack = 20, added = time() }
         local p = ns.Price and ns.Price(item) -- Data.lua from the server: {market value, lowest, sold/day}
         if p and p[1] then e.sell = p[1] end
         table.insert(F.List(), e)
@@ -109,17 +109,6 @@ function F.Remove(item)
     end
     if DB().sel == item then DB().sel = list[1] and list[1].item end
     F.live[item] = nil
-end
-
--- Post price: your sell price, or just under a cheaper listing that isn't yours, never below the
--- floor (default: break-even, else your buy price). nil when the cheaper listing is under the floor.
-function F.PostPrice(e, lowOther)
-    local floor = e.floor or F.BreakEven(e) or e.buy or 1
-    local p = e.sell
-    if not p then return nil, "set a sell price" end
-    if lowOther and lowOther <= p then p = lowOther - (e.undercut or 1) end
-    if p < floor then return nil, ("cheapest is %s, under your floor %s"):format(Money(lowOther), Money(floor)) end
-    return p
 end
 
 local function Remaining(e) return math.max((e.want or 0) - (e.bought or 0), 0) end
@@ -165,7 +154,7 @@ end
 
 -- What each of the three buttons does now for entry e: { search = step, buy = step, sell = step },
 -- each step { text, run = action name | nil, why = text }. The buttons never swap jobs: Search only
--- searches, Buy only buys (quote, confirm, release), Sell only posts (or cancels yours when undercut).
+-- searches, Buy only buys (quote, confirm, release), Sell only posts, at your price.
 function F.Steps(e)
     local L = Live(e.item)
     if not F.ctx.ah then
@@ -179,7 +168,7 @@ function F.Steps(e)
     elseif L.rows then out.search = { text = ("Last searched %ds ago"):format(math.floor(now - (L.at or now))), run = "search" }
     else out.search = { text = "Not searched yet", run = "search" } end
     out.buy = F.BuyStep(e, L, fresh)
-    out.sell = F.SellStep(e, L, fresh)
+    out.sell = F.SellStep(e, L)
     return out
 end
 
@@ -188,7 +177,7 @@ function F.BuyStep(e, L, fresh)
     if L.quote then
         local q = L.quote
         if not q.total then return { text = "Waiting for quote..." } end
-        if q.total <= q.qty * e.buy then return { text = ("Confirm %d for %s"):format(q.qty, Money(q.total)), run = "confirm" } end
+        if F.QuoteOK(e, q) then return { text = ("Confirm %d for %s"):format(q.qty, Money(q.total)), run = "confirm" } end
         return { text = "Price moved: release the quote", run = "release" }
     end
     local want = Remaining(e)
@@ -199,7 +188,16 @@ function F.BuyStep(e, L, fresh)
         local n = 0
         for _, r in ipairs(L.rows) do if r.unit <= e.buy then n = n + r.other end end
         n = math.min(n, want)
-        if n > 0 then return { text = ("%d at <= %s"):format(n, Money(e.buy)), run = "quote", qty = n } end
+        if n > 0 then
+            -- What those n should cost: the cheapest others at or under your price, as listed now.
+            local left, cost = n, 0
+            for _, r in ipairs(L.rows) do
+                if left <= 0 or r.unit > e.buy then break end
+                local take = math.min(r.other, left)
+                cost, left = cost + take * r.unit, left - take
+            end
+            return { text = ("%d at <= %s"):format(n, Money(e.buy)), run = "quote", qty = n, expect = cost }
+        end
         return { text = "None at or under " .. Money(e.buy) }
     end
     for _, r in ipairs(L.rows) do
@@ -216,31 +214,17 @@ function F.BuyStep(e, L, fresh)
     return { text = "None at or under " .. Money(e.buy) }
 end
 
-function F.SellStep(e, L, fresh)
-    if not fresh then return { text = "Search first" } end
-    -- Undercut: cancel yours so the next Sell can repost under them.
-    local low, mine = LowestOther(L.rows), LowestMine(L.rows)
-    if mine and low and low < mine.unit and F.PostPrice(e, low) then
-        if mine.auctionID then
-            return { text = ("Undercut at %s: cancel mine at %s"):format(Money(low), Money(mine.unit)), run = "cancel", row = mine }
-        end
-        if L.owned then
-            local a = L.owned[1]
-            if a then return { text = ("Undercut at %s: cancel mine at %s"):format(Money(low), Money(a.unit)), run = "cancelOwned" } end
-        else
-            return { text = "Undercut: find my auctions", run = "owned" }
-        end
-    end
+-- Sell posts one stack at your sell price, whatever else is listed: no undercutting, no cancelling,
+-- and no search needed first.
+function F.SellStep(e, L)
+    if not e.sell then return { text = "Set a sell price" } end
     local _, have = Stacks(e.item)
-    if mine and (not low or mine.unit <= low) then return { text = ("Yours is up front at %s"):format(Money(mine.unit)) } end
     if have == 0 then
-        if (e.bought or 0) > (e.posted or 0) then return { text = "Nothing in bags: buys and cancels come by mail" } end
+        if (e.bought or 0) > (e.posted or 0) then return { text = "Nothing in bags: buys come by mail" } end
         return { text = "Nothing in bags to post" }
     end
-    local price, why = F.PostPrice(e, low)
-    if not price then return { text = why or "No price to post at" } end
     local n = math.min(e.stack or have, have)
-    return { text = ("%d at %s"):format(n, Money(price)), run = "post", price = price, qty = n }
+    return { text = ("%d at %s"):format(n, Money(e.sell)), run = "post", price = e.sell, qty = n }
 end
 
 ---------------------------------------------------------------------------
@@ -260,7 +244,7 @@ local ACT = {}
 
 function ACT.search(e)
     local L = Live(e.item)
-    L.rows, L.owned, L.searching = nil, nil, true
+    L.rows, L.searching = nil, true
     C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(e.item), SORTS, true)
 end
 
@@ -273,15 +257,27 @@ function ACT.bid(e, step)
     C_AuctionHouse.PlaceBid(r.auctionID, r.buyout)
 end
 
+-- A quote only gets confirmed on the terms it was asked on: the same quantity, still no more than
+-- you want, no unit over your buy price, and a total no higher than the listings showed when you
+-- asked. Anything else is dropped as soon as it arrives, so the next Buy asks again.
+function F.QuoteOK(e, q)
+    if not (q and q.total and q.qty and e.buy) then return false end
+    if q.qty > Remaining(e) then return false end
+    if q.unit and q.unit > e.buy then return false end
+    if q.total > q.qty * e.buy then return false end
+    if q.expect and q.total > q.expect then return false end
+    return true
+end
+
 function ACT.quote(e, step)
-    Live(e.item).quote = { qty = step.qty }
+    Live(e.item).quote = { qty = step.qty, expect = step.expect }
     C_AuctionHouse.StartCommoditiesPurchase(e.item, step.qty)
 end
 
 function ACT.confirm(e)
     local L = Live(e.item)
     local q = L.quote
-    if not (q and q.total and q.total <= q.qty * e.buy) then return end -- re-checked at press time
+    if not F.QuoteOK(e, q) then L.quote = nil return end -- re-checked at press time
     L.buying, L.quote, L.rows = q, nil, nil
     C_AuctionHouse.ConfirmCommoditiesPurchase(e.item, q.qty)
 end
@@ -289,27 +285,6 @@ end
 function ACT.release(e)
     Live(e.item).quote = nil
     C_AuctionHouse.CancelCommoditiesPurchase()
-end
-
-function ACT.cancel(e, step)
-    local L = Live(e.item)
-    L.rows = nil -- search again to see the result
-    Log(e, "cancel", step.row.qty, step.row.unit)
-    C_AuctionHouse.CancelAuction(step.row.auctionID)
-end
-
-function ACT.owned(e)
-    local L = Live(e.item)
-    L.owned, L.querying = nil, true
-    C_AuctionHouse.QueryOwnedAuctions({})
-end
-
-function ACT.cancelOwned(e)
-    local L = Live(e.item)
-    local a = table.remove(L.owned, 1)
-    L.rows, L.owned = nil, nil
-    Log(e, "cancel", a.qty, a.unit)
-    C_AuctionHouse.CancelAuction(a.auctionID)
 end
 
 function ACT.post(e, step)
@@ -399,8 +374,16 @@ local function Quoting()
 end
 
 function events.COMMODITY_PRICE_UPDATED(unit, total)
-    local _, L = Quoting()
-    if L and L.quote then L.quote.unit, L.quote.total = unit, total end
+    local e, L = Quoting()
+    if not (L and L.quote) then return end
+    L.quote.unit, L.quote.total = unit, total
+    if not F.QuoteOK(e, L.quote) then
+        L.quote, L.rows = nil, nil -- off terms: ignore it; the server lets an unconfirmed quote lapse
+        if DEFAULT_CHAT_FRAME then
+            DEFAULT_CHAT_FRAME:AddMessage(("|cffffd100Goldmine|r: flip quote of %s was off your terms; ignored, search again."):format(Money(total or 0)))
+        end
+    end
+    if F.Refresh then F.Refresh() end
 end
 
 function events.COMMODITY_PRICE_UNAVAILABLE()
@@ -426,24 +409,6 @@ function events.AUCTION_HOUSE_SHOW_ERROR()
         local u, e = L.undo, F.Get(item)
         if u and e and GetTime() - u.at <= ERROR_GRACE then
             e.bought, e.paid, L.undo = e.bought - u.qty, e.paid - u.paid, nil
-        end
-    end
-end
-
-function events.OWNER_AUCTIONS_UPDATED()
-    for item, L in pairs(F.live) do
-        if L.querying then
-            local e, owned = F.Get(item), {}
-            local low = LowestOther(L.rows)
-            for i = 1, (Safe(C_AuctionHouse.GetNumOwnedAuctions) or 0) do
-                local a = Safe(C_AuctionHouse.GetOwnedAuctionInfo, i)
-                local unit = a and (a.buyoutAmount or a.bidAmount)
-                if a and a.status == 0 and a.itemKey and a.itemKey.itemID == item and unit and (not low or unit > low) then
-                    owned[#owned + 1] = { auctionID = a.auctionID, unit = unit, qty = a.quantity }
-                end
-            end
-            table.sort(owned, function(a, b) return a.unit > b.unit end)
-            L.owned, L.querying = e and owned or nil, false
         end
     end
 end
@@ -480,7 +445,7 @@ end
 -- Field editors for the selected item: { key, label, money? }.
 local FIELDS = {
     { "buy", "Buy at or below", true }, { "want", "Buy up to (units)" }, { "sell", "Sell at", true },
-    { "stack", "Post stacks of" }, { "floor", "Never post under", true },
+    { "stack", "Post stacks of" },
 }
 
 local function SaveField(box)
@@ -821,7 +786,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if ns.db and ns.db.flips and #ns.db.flips.list > 0 then F.Show() end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         F.ctx.ah = false
-        for _, L in pairs(F.live) do L.quote, L.searching, L.querying, L.rows = nil, false, false, nil end
+        for _, L in pairs(F.live) do L.quote, L.searching, L.rows = nil, false, nil end
         if ui then ui:Hide() end
     elseif events[event] then
         events[event](...)

@@ -1138,33 +1138,24 @@ expect("enough bought: Buy turns off", not bbuy.enabled and line("Buy") == "Boug
 local before = count("SendSearchQuery") + count("PlaceBid")
 click(bsell)
 expect("Sell with nothing to sell makes no call", count("SendSearchQuery") + count("PlaceBid") == before)
--- Mine sold; someone listed at 1s 45c. Post one stack just under them (above break-even, 95c).
+-- Sell posts at your price and stack size whatever else is listed, without a search first.
 containers[1] = { { itemID = 5000, stackCount = 1 } }
+F.Refresh()
+expect("Sell needs no search", bsell.enabled and line("Sell") == "1 at " .. ns.FormatMoney(150), line("Sell"))
 click(bsearch)
-ahItems[5000] = { { auctionID = 31, buyoutAmount = 145, quantity = 1 } }
+ahItems[5000] = { { auctionID = 31, buyoutAmount = 50, quantity = 1 } }
 fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
-expect("Sell posts under the cheaper listing", bsell.enabled and line("Sell") == "1 at " .. ns.FormatMoney(144), line("Sell"))
+expect("cheaper listings don't change the Sell price", bsell.enabled and line("Sell") == "1 at " .. ns.FormatMoney(150), line("Sell"))
 local posts = count("PostItem")
-click(bsell)
-local pa = callArgs.PostItem
-expect("one PostItem: 24h, one auction, stack buyout", count("PostItem") == posts + 1 and pa[1].bag == 1 and pa[2] == 2
-    and pa[3] == 1 and pa[5] == 144)
-expect("after posting, search to see it", not bsell.enabled and line("Sell") == "Search first", line("Sell"))
--- Undercut: Sell cancels mine first.
-click(bsearch)
-ahItems[5000] = { { auctionID = 32, buyoutAmount = 120, quantity = 1 },
-                  { auctionID = 33, buyoutAmount = 144, quantity = 1, containsOwnerItem = true } }
-fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
-expect("undercut: Sell cancels mine", line("Sell"):find("cancel mine") ~= nil, line("Sell"))
 local cancels = count("CancelAuction")
 click(bsell)
-expect("one CancelAuction for my auction", count("CancelAuction") == cancels + 1 and callArgs.CancelAuction[1] == 33)
--- A listing under the floor: no post, says why.
-click(bsearch)
-ahItems[5000] = { { auctionID = 34, buyoutAmount = 50, quantity = 1, containsOwnerItem = false } }
-containers[1] = { { itemID = 5000, stackCount = 1 } }
-fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
-expect("under the floor: doesn't post", not bsell.enabled and line("Sell"):find("floor") ~= nil, line("Sell"))
+local pa = callArgs.PostItem
+expect("one PostItem: 24h, one auction, stack buyout at your price", count("PostItem") == posts + 1 and pa[1].bag == 1 and pa[2] == 2
+    and pa[3] == 1 and pa[5] == 150)
+expect("Sell never cancels", count("CancelAuction") == cancels)
+containers[1] = {}
+F.Refresh()
+expect("nothing left in bags: Sell turns off", not bsell.enabled and line("Sell"):find("Nothing in bags") ~= nil, line("Sell"))
 -- Old results aren't bought from. (Not advance(): that would fire Market.lua's debounced owned-auction query.)
 fe.want = 10
 F.live[5000].at = GetTime() - 20
@@ -1180,8 +1171,23 @@ expect("commodity: buy up to the quantity at or under the price", line("Buy"):fi
 click(bbuy)
 expect("quote asked for 10", callArgs.StartCommoditiesPurchase[1] == 210930 and callArgs.StartCommoditiesPurchase[2] == 10)
 fire("COMMODITY_PRICE_UPDATED", 460000, 4600000)
-expect("quote over the price: release, no confirm", line("Buy"):find("release") ~= nil, line("Buy"))
+expect("quote over the price: ignored on arrival, no confirm", F.live[210930].quote == nil and line("Buy") == "Search first"
+    and not bbuy.enabled, line("Buy"))
+click(bsearch)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
 click(bbuy)
+-- Within the price on average, but dearer than the listings showed (expected 4*39s + 6*40s = 3,960,000).
+fire("COMMODITY_PRICE_UPDATED", 399000, 3990000)
+expect("quote dearer than the listings: ignored", F.live[210930].quote == nil and not bbuy.enabled)
+click(bsearch)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+click(bbuy)
+fire("COMMODITY_PRICE_UPDATED", 396000, 3960000)
+F.Get(210930).want = 5 -- bought elsewhere meanwhile: the quote is now for more than you want
+local c0 = count("ConfirmCommoditiesPurchase")
+click(bbuy)
+expect("quote for more than you still want: not confirmed", count("ConfirmCommoditiesPurchase") == c0 and F.live[210930].quote == nil)
+F.Get(210930).want = 10
 click(bsearch)
 fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
 click(bbuy) -- quote
@@ -1195,7 +1201,7 @@ expect("commodity buy counted", F.Get(210930).bought == 10 and F.Get(210930).pai
 expect("labels never changed", labels())
 expect("a key binding per button", BINDING_NAME_GOLDMINE_FLIP_SEARCH and BINDING_NAME_GOLDMINE_FLIP_BUY and BINDING_NAME_GOLDMINE_FLIP_SELL
     and GoldmineFlip_Buy ~= nil and GoldmineFlip_Next == nil)
-expect("buys and posts logged", #GoldmineDB.flipLog >= 5)
+expect("buys and posts logged", #GoldmineDB.flipLog >= 4)
 F.Remove(210930)
 F.Remove(5000)
 expect("removed", #F.List() == 0)

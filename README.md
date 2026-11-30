@@ -345,32 +345,31 @@ until they're gone, and buy anyone else's new 8s listings along the way.
 
 - **Your list**: click the box and shift-click an item (from your bags, the AH or chat), drag an
   item from your bags onto it, or type its id, and press Add; then set
-  **Buy at or below** (per unit), **Buy up to** (units, in all), **Sell at**, **Post stacks of**,
-  and optionally **Never post under** (default: your break-even after the 5% cut, else your buy
-  price). Prices are `8s`, `1g 20s`, `8s50c`, or bare silver (`3.74`). Sell starts at the server's
+  **Buy at or below** (per unit), **Buy up to** (units, in all), **Sell at** and **Post stacks of**.
+  Prices are `8s`, `1g 20s`, `8s50c`, or bare silver (`3.74`). Sell starts at the server's
   market value from Data.lua when it has one. Click a row to select it. The list is kept in
   SavedVariables, with how many you've bought and what you paid.
 - **Three buttons, one AH call per press.** **Search**, **Buy** and **Sell** each do one job and
   never change; each has a key binding (**Goldmine → Flip: search / buy / sell**, under Esc →
   Options → Keybindings). The window shows what each would do next and greys out the ones with
   nothing to do, so a press never does something you didn't mean:
-  - **Search** searches the selected item. Buy and Sell need results under 15 seconds old.
+  - **Search** searches the selected item. Buy needs results under 15 seconds old.
   - **Buy** buys the cheapest listing at or under your price that isn't yours, while you still want
     more: one auction per press for item auctions, without searching again in between; for
     commodities a quote for everything at or under your price (up to what you still want), then
-    **Buy** again to confirm, which only goes through when the quote is within your price (a quote
-    over it is released instead).
-  - **Sell** posts one stack at your sell price, or 1c under a cheaper listing that isn't yours
-    (never under your floor), when none of yours is up front. If someone undercut you and you can
-    still post above your floor, it cancels yours first; the next Sell after a search reposts.
+    **Buy** again to confirm (Blizzard makes a commodity buy two calls, each its own press). A
+    quote is only confirmed on the terms it was asked on: the same quantity, still no more than you
+    want, no unit over your buy price, and a total no higher than the listings showed. A quote off
+    those terms is ignored the moment it arrives (and said so in chat); search and Buy again.
+  - **Sell** posts one stack (your stack size, or what's left in your bags) at your sell price,
+    whatever else is listed: no undercutting, no cancelling, no search needed.
   Nothing searches, buys, posts or cancels on its own: WoW allows addons one AH action per hardware
   press, and Goldmine never chains them.
 - **Listings**: the right half of the window lists the last search like the AH does, cheapest
   first: unit price, quantity, running total of units, and a tag: **> Buy** on the auction Buy
   takes next, **Cheap** on others at or under your buy price, **Yours** on your own. The header
   says how old the search is (red once it's too old to buy from). Scroll with the mouse wheel.
-- What you buy and what you cancel arrive by mail; take them out to post them. Buys, posts and
-  cancels are logged to `GoldmineDB.flipLog` and uploaded with the rest.
+- What you buy arrives by mail; take it out to post it. Buys and posts are logged to `GoldmineDB.flipLog` and uploaded with the rest.
 
 ## Flip desk
 
