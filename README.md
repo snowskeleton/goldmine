@@ -128,7 +128,8 @@ stored in SavedVariables, read-only, one tab each:
   (item, NPC, recipient, quest, zone).
 - **AH scans**: each search you ran: item, lowest price, quantity listed, price levels.
 - **Auctions**: your own auctions, per character, as of the last time the AH reported them.
-- **Inventory**: bags, bank and warband bank, sorted by market value (from Data.lua).
+- **Inventory**: bags, bank and warband bank, sorted by market value (from Data.lua). Items
+  waiting in the mailbox are counted too (as of the last time the mailbox was open) and uploaded.
 - **Recipes**: every catalogued recipe: profession and skill, yield, crafting skill vs
   difficulty, reagents. Professions not catalogued yet are listed too.
 - **Crafts**: every craft result, with quality, procs (multicraft, resourcefulness,
@@ -347,13 +348,18 @@ until they're gone, and buy anyone else's new 8s listings along the way.
   item from your bags onto it, or type its id, and press Add; then set
   **Buy at or below** (per unit), **Buy up to** (units, in all), **Sell at** and **Post stacks of**.
   Prices are `8s`, `1g 20s`, `8s50c`, or bare silver (`3.74`). Sell starts at the server's
-  market value from Data.lua when it has one. Click a row to select it. The list is kept in
-  SavedVariables, with how many you've bought and what you paid.
+  market value from Data.lua when it has one. Click a row to select it; the list scrolls (mouse
+  wheel or its scroll bar) when it's longer than the window. The list is kept in SavedVariables,
+  with how many you've bought and what you paid.
 - **Three buttons, one AH call per press.** **Search**, **Buy** and **Sell** each do one job and
   never change; each has a key binding (**Goldmine → Flip: search / buy / sell / search & buy**, under Esc →
   Options → Keybindings). The window shows what each would do next and greys out the ones with
   nothing to do, so a press never does something you didn't mean:
-  - **Search** searches the selected item. Buy needs results under 15 seconds old.
+  - **Search** looks at the whole list at once when it has more than one item: one browse query
+    returns each item's lowest price and quantity, shown on its row (green at or under your buy
+    price), and the first cheap one gets selected. When the selected item is cheap, the next Search
+    looks at its own listings, which Buy works from; otherwise it scans the list again. With one
+    item it just searches that item. Buy needs listings under 15 seconds old.
   - **Buy** buys the cheapest listing at or under your price that isn't yours, while you still want
     more: one auction per press for item auctions, without searching again in between; for
     commodities a quote for everything at or under your price (up to what you still want), then
@@ -371,8 +377,15 @@ until they're gone, and buy anyone else's new 8s listings along the way.
 - **Listings**: the right half of the window lists the last search like the AH does, cheapest
   first: unit price, quantity, running total of units, and a tag: **> Buy** on the auction Buy
   takes next, **Cheap** on others at or under your buy price, **Yours** on your own. The header
-  says how old the search is (red once it's too old to buy from). Scroll with the mouse wheel.
-- What you buy arrives by mail; take it out to post it. Buys and posts are logged to `GoldmineDB.flipLog` and uploaded with the rest.
+  says how old the search is (red once it's too old to buy from). Scroll with the mouse wheel or
+  the scroll bar.
+- What you buy arrives by mail; take it out to post it.
+- **Log**: every scan (each item's lowest price and quantity), item search (units listed, cheapest
+  not yours, units at or under your buy price), quote (asked, quoted, ignored), buy, failure and
+  post goes in `GoldmineDB.flipLog` with the item's buy and sell prices at the time. The client
+  uploads it after a `/reload` or logout and the server keeps it; assistants read it with
+  `get_flip_log`, next to `get_inventory` (bags, bank, mailbox, warband bank),
+  `get_owned_auctions` and `get_auction_mail`.
 
 ## Flip desk
 
@@ -493,6 +506,11 @@ Task queue (retail), untested against a live client:
   client has), dropping a dragged item on it, the key binding (`Bindings.xml`) counting as a hardware press for
   `PlaceBid`/`ConfirmCommoditiesPurchase`/`PostItem`/`CancelAuction`, and `PostItem(loc, 24h, 1, nil,
   unit x stack)` posting a whole stack of a non-commodity item.
+- Flip window scan: `C_AuctionHouse.SearchForItemKeys(keys, sorts)` searching every listed item in one
+  call from a button press, `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `GetBrowseResults()` giving
+  `minPrice` and `totalQuantity` per item (for commodities too), and the list's scroll bar
+  (`Slider` with `UI-ScrollBar-Knob`).
+- Mailbox inventory: `GetInboxItem(i, attachment)` for attachments 1 to `ATTACHMENTS_MAX_RECEIVE`.
 - Forever: that a Flip page buy order (an item-auction buy) searches, lists each auction's
   per-unit price and buys one stack per click with `PlaceBid` on Forever's auction house.
 
@@ -592,12 +610,13 @@ read-only, see `docs/trader.md`):
 | MCP tool | |
 |---|---|
 | `get_account` | gold per character and in the warband bank, `total_gold`, last-seen times (character, bags, bank, auctions, professions), each character's professions (skill, `needs_catalogue`), latest WoW token price |
-| `get_inventory` | items in bags/bank/warband: total `count` and `held` by owner and location (`char`, `location`, `items` filters) |
+| `get_inventory` | items in bags/bank/mailbox/warband: total `count` and `held` by owner and location (`char`, `location`, `items` filters) |
 | `get_owned_auctions` | your auctions from each character's latest Auctions-tab list: unit price, quantity, active/sold, time left; `include_ended` adds ones that dropped off the list |
 | `get_ledger` | gold changes newest first, with per-source totals (`since`/`until` as unix seconds, `7d`, or a date; `source`, `item`, `char`) |
 | `get_recipes` | known recipes, reagents, and crafting operation info (skill vs difficulty, expected quality, multicraft/resourcefulness %, concentration cost), and concentration per profession |
 | `get_craft_results` | crafts made (quality, multicraft, resources returned, concentration, the reagents one craft used, crafting order id) and per-recipe proc rates |
 | `get_token_price` | WoW token price, latest and history (a row per change, collected with the AH snapshots) |
+| `get_flip_log` | the in-game flip window's log: scans, searches (listed units, cheapest other, units at or under the buy price), quotes (asked / quoted / ignored), buys, failures, posts (`since`, `char`, `kind`, `item`) |
 | `get_auction_mail` | AH mail seen in the inbox: sale invoices (buyer, bid/buyout, deposit, AH cut, money received), won/outbid/expired/cancelled; `sales_by_item` totals |
 | `get_crafting_orders` | crafting orders the crafting orders window showed (public, guild, personal, patron): commission, min quality, reagents provided, patron rewards, expiry; plus the public order board |
 | `get_item_info` | vendor sell/buy price, binding (`bound`), stack size, class, expansion: Blizzard's item API (cached by the collector for items you own or craft) plus what the game client reported |

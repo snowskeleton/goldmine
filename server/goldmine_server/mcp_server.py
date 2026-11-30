@@ -186,9 +186,10 @@ ACCOUNT_TOOLS = [
           {"realm": {"type": "string", "description": "Only characters on this realm, e.g. Proudmoore"}},
           [], lambda conn, **kw: acct.account(conn, **kw), user_db=True),
     _tool("get_inventory", "Inventory",
-          "Item counts in bags, bank and the warband bank: one entry per item (count = total) with held = "
+          "Item counts in bags, bank, the mailbox (items waiting in mail, as of the last time the mailbox was "
+          "open) and the warband bank: one entry per item (count = total) with held = "
           "[{owner, location, count, seen}]. Largest stacks first, paginated.",
-          {"char": _char, "location": {"type": "string", "enum": ["bags", "bank", "warband"]}, "items": _items,
+          {"char": _char, "location": {"type": "string", "enum": list(acct.LOCATIONS)}, "items": _items,
            "limit": _limit, "offset": _offset},
           [], lambda conn, **kw: acct.inventory(conn, **kw), user_db=True),
     _tool("get_owned_auctions", "Owned auctions",
@@ -241,6 +242,18 @@ ACCOUNT_TOOLS = [
            "item": {"type": ["integer", "string"], "description": "Item id or name"},
            "player": {"type": "string", "description": "Buyer or seller name"}, "limit": _limit, "offset": _offset},
           [], lambda conn, **kw: acct.auction_mail(conn, **kw), user_db=True),
+    _tool("get_flip_log", "Flip window log",
+          "What the in-game flip window did and saw, newest first (default: last 7 days). kind: scan (one browse "
+          "query over the whole list; items = id=lowest price x quantity, cheap = ids at or under their buy price), "
+          "search (one item's listings: qty = units listed, price = cheapest not yours, cheap = units at or under "
+          "the buy price, mine = your cheapest, rows), quote (asked: qty, expect = total the listings showed), "
+          "quoted / ignored (the server's quote: price = unit, total; ignored = off those terms, not bought), buy "
+          "(qty, price per unit, total), failed, post (qty, price). Each entry carries the item's buy and sell "
+          "prices at the time. Arrives with the client's upload after a /reload or logout.",
+          {"since": _since, "char": _char,
+           "kind": {"type": "string", "enum": ["scan", "search", "quote", "quoted", "ignored", "buy", "failed", "post"]},
+           "item": {"type": ["integer", "string"], "description": "Item id or name"}, "limit": _limit, "offset": _offset},
+          [], lambda conn, **kw: acct.flip_log(conn, **kw), user_db=True),
     _tool("get_crafting_orders", "Crafting orders",
           "Crafting orders your characters saw in the crafting orders window (public, guild, personal, patron), "
           "highest commission (tip, copper) first: item, recipe, min_quality, reagents_provided, patron rewards, "

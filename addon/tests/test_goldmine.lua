@@ -524,7 +524,7 @@ GetInboxHeaderInfo = function(i)
     return nil, nil, m[1], m[2], m[3], m[4], m[5], m[6]
 end
 GetInboxInvoiceInfo = function(i) if mailbox[i][7] then return unpack(mailbox[i][7]) end end
-function GetInboxItem(i) if mailbox[i][8] then return unpack(mailbox[i][8]) end end
+function GetInboxItem(i, a) if (a or 1) == 1 and mailbox[i][8] then return unpack(mailbox[i][8]) end end
 fire("MAIL_INBOX_UPDATE")
 advance(2)
 local mail = GoldmineDB.mail
@@ -534,12 +534,15 @@ expect("sale invoice fields", mail[1].kind == "sold" and mail[1].inv == "seller"
 expect("expired mail carries the returned item", mail[3].kind == "expired" and mail[3].iid == 2996 and mail[3].n == 5
     and mail[3].item == "Bolt of Linen Cloth")
 expect("won mail", mail[4].kind == "won" and mail[4].inv == "buyer" and mail[4].iid == 2592)
+local invMail = GoldmineDB.chars["Snow-Testrealm"].inventory.mail
+expect("items waiting in the mailbox are counted", invMail and invMail[2996] == 5 and invMail[2592] == 20)
 advance(600)
 for _, m in ipairs(mailbox) do m[5] = m[5] - 600 / 86400 end -- ten minutes later
 table.remove(mailbox, 3) -- the expired item was taken
 fire("MAIL_INBOX_UPDATE")
 advance(2)
 expect("same mails aren't recorded twice", #mail == 4, #mail)
+expect("a taken item leaves the mailbox count", GoldmineDB.chars["Snow-Testrealm"].inventory.mail[2996] == nil)
 table.insert(mailbox, 1, { "Auction House", "Auction successful: Linen Cloth", 1710, 0, 30, false,
     { "seller", "Linen Cloth", "Buyerguy", 1800, 1800, 30, 90, 0, 0, 0, 100 } })
 fire("MAIL_INBOX_UPDATE")
@@ -1209,6 +1212,65 @@ local q0 = count("StartCommoditiesPurchase")
 click(bsnipe)
 expect("then quotes", count("StartCommoditiesPurchase") == q0 + 1 and callArgs.StartCommoditiesPurchase[2] == 10)
 fire("COMMODITY_PRICE_UNAVAILABLE")
+-- Several items: Search scans them all in one browse query, then looks at a cheap one's listings.
+C_AuctionHouse.SearchForItemKeys = Protected("SearchForItemKeys")
+local browse = {}
+C_AuctionHouse.GetBrowseResults = function() return browse end
+F.Get(210930).bought = 0
+ns.db.flips.sel = 5000
+F.live[5000].at, F.live[210930].at = GetTime() - 60, GetTime() - 60
+F.Refresh()
+expect("several items: Search scans them all", bsearch.enabled and line("Search"):find("^Scan all 2 items") ~= nil, line("Search"))
+click(bsearch)
+local keys = callArgs.SearchForItemKeys[1]
+expect("one browse query for both items", count("SearchForItemKeys") == 1 and #keys == 2 and keys[1].itemID == 5000 and keys[2].itemID == 210930)
+browse = { { itemKey = { itemID = 5000 }, minPrice = 300, totalQuantity = 1 },
+           { itemKey = { itemID = 210930 }, minPrice = 395000, totalQuantity = 40 } }
+fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+expect("a cheap item gets selected", F.Selected().item == 210930)
+expect("its row shows the scan's price", GoldmineFlip.rows[2].right.text:find("40ff40") ~= nil, GoldmineFlip.rows[2].right.text)
+expect("then Search looks at its listings", line("Search"):find("^Look at its listings") ~= nil, line("Search"))
+local s0 = count("SendSearchQuery")
+click(bsearch)
+expect("item search for the cheap one", count("SendSearchQuery") == s0 + 1 and callArgs.SendSearchQuery[1].itemID == 210930)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+expect("then Buy can buy it", bbuy.enabled and line("Buy"):find("^20 at") ~= nil, line("Buy"))
+expect("and Search goes back to scanning", line("Search"):find("^Scan all") ~= nil, line("Search"))
+-- The AH's own browsing doesn't count as a scan.
+browse = { { itemKey = { itemID = 5000 }, minPrice = 1, totalQuantity = 1 } }
+fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+expect("browse results we didn't ask for are ignored", F.scan.items[5000].min == 300)
+C_AuctionHouse.SearchForItemKeys, C_AuctionHouse.GetBrowseResults = nil, nil
+-- Both lists scroll: the item list with more items than rows, the listings with more than fit.
+for i = 1, 9 do F.Add(7000 + i, { buy = 100, want = 1, sell = 200 }) end
+F.Refresh()
+local pane = GoldmineFlip.itemPane
+expect("item list has a scroll bar when it overflows", GoldmineFlip.itemBar.max == 11 - 7 and GoldmineFlip.itemBar.shown)
+pane.scripts.OnMouseWheel(pane, -1)
+expect("mouse wheel scrolls the item list", GoldmineFlip.rowOffset == 3 and GoldmineFlip.rows[1].item == F.List()[4].item)
+pane.scripts.OnMouseWheel(pane, -5)
+expect("and stops at the end", GoldmineFlip.rowOffset == 4)
+for i = 1, 9 do F.Remove(7000 + i) end
+F.Refresh()
+expect("no scroll bar when it fits", GoldmineFlip.rowOffset == 0 and not GoldmineFlip.itemBar.shown)
+local many = {}
+for i = 1, 30 do many[i] = { unitPrice = 400000 + i, quantity = 1 } end
+ahCommodity[210930] = many
+ns.db.flips.sel = 210930
+click(bsearch)
+click(bsearch)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+local lp = GoldmineFlip.listPane
+lp.scripts.OnMouseWheel(lp, -2)
+expect("mouse wheel scrolls the listings", GoldmineFlip.listOffset == 6 and GoldmineFlip.listBar.max == 6
+    and GoldmineFlip.listRows[1].cols[2].text == "1", GoldmineFlip.listOffset)
+-- The log has what was searched, quoted, bought and posted, for the server.
+local kinds = {}
+for _, l in ipairs(GoldmineDB.flipLog) do kinds[l.kind] = true end
+expect("flip log: searches, scans, quotes, buys, posts, ignored quotes", kinds.search and kinds.scan and kinds.quote
+    and kinds.quoted and kinds.buy and kinds.post and kinds.ignored)
+local last = GoldmineDB.flipLog[#GoldmineDB.flipLog]
+expect("log entries have ids and the item's terms", last.id and last.id:find("^Snow%-Testrealm:f%d+$") and last.buy == 400000)
 expect("labels never changed", labels() and bsnipe.text == "Search & Buy" and GoldmineFlip_SearchBuy ~= nil)
 expect("a key binding per button", BINDING_NAME_GOLDMINE_FLIP_SEARCH and BINDING_NAME_GOLDMINE_FLIP_BUY and BINDING_NAME_GOLDMINE_FLIP_SELL
     and GoldmineFlip_Buy ~= nil and GoldmineFlip_Next == nil)

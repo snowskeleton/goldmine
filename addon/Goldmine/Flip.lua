@@ -18,7 +18,7 @@ local ROWS = 7
 local LIST_ROWS = 24        -- listings shown at once in the AH-style list (scroll for more)
 local CUT = 0.05
 
-local F = { ctx = {}, live = {} }
+local F = { ctx = {}, live = {}, scan = { items = {} } }
 ns.Flip = F
 
 local function Safe(fn, ...)
@@ -164,14 +164,38 @@ function F.Steps(e)
     local now = GetTime()
     local fresh = L.rows and now - (L.at or 0) <= STALE
     local out = {}
-    if L.searching then out.search = { text = "Searching..." }
-    elseif L.rows then out.search = { text = ("Last searched %ds ago"):format(math.floor(now - (L.at or now))), run = "search" }
-    else out.search = { text = "Not searched yet", run = "search" } end
+    out.search = F.SearchStep(e, L, fresh)
     out.buy = F.BuyStep(e, L, fresh)
     out.sell = F.SellStep(e, L)
     -- Search & Buy: whichever of the two has something to do, Buy first. Still one call per press.
     out.snipe = out.buy.run and out.buy or out.search
     return out
+end
+
+-- Several items on the list: one browse query looks at all of them at once (lowest price and
+-- quantity each). When it shows the selected item at or under your buy price, Search looks at that
+-- item's own listings, which Buy needs; otherwise Search scans them all again.
+function F.CanScan() return #F.List() > 1 and C_AuctionHouse and C_AuctionHouse.SearchForItemKeys ~= nil end
+
+function F.ScanFresh() return F.scan.at and not F.scan.busy and GetTime() - F.scan.at <= STALE end
+
+function F.ScanCheap(e)
+    local r = F.ScanFresh() and F.scan.items[e.item]
+    return r and r.min and e.buy and r.min <= e.buy and Remaining(e) > 0 and r or nil
+end
+
+function F.SearchStep(e, L, fresh)
+    local now = GetTime()
+    if L.searching or F.scan.busy then return { text = "Searching..." } end
+    local ago = L.rows and ("; listings %ds old"):format(math.floor(now - (L.at or now))) or ""
+    if not F.CanScan() then
+        return { text = L.rows and ("Search again" .. ago) or "Search this item", run = "search" }
+    end
+    local cheap = F.ScanCheap(e)
+    if cheap and not fresh then
+        return { text = ("Look at its listings (from %s)"):format(Money(cheap.min)), run = "search" }
+    end
+    return { text = ("Scan all %d items%s"):format(#F.List(), ago), run = "scan" }
 end
 
 function F.BuyStep(e, L, fresh)
@@ -235,12 +259,21 @@ end
 
 local SORTS = { { sortOrder = (Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price) or 0, reverseSort = false } }
 
-local function Log(e, kind, qty, price)
+-- Everything the window does and sees goes in GoldmineDB.flipLog, which the client uploads (the
+-- server keeps it; assistants read it with get_flip_log). extra: more fields for that kind.
+local function Log(e, kind, qty, price, extra)
+    if not ns.db then return end
     ns.db.flipLog = ns.db.flipLog or {}
+    ns.db.flipSeq = (ns.db.flipSeq or 0) + 1
     local log = ns.db.flipLog
-    log[#log + 1] = { t = time(), c = ns.charKey, item = e.item, kind = kind, qty = qty, price = price }
-    while #log > 2000 do table.remove(log, 1) end
+    local entry = { id = (ns.charKey or "?") .. ":f" .. ns.db.flipSeq, t = time(), c = ns.charKey, item = e and e.item,
+                    kind = kind, qty = qty, price = price }
+    for k, v in pairs(extra or {}) do entry[k] = v end
+    if e then entry.buy, entry.sell = e.buy, e.sell end
+    log[#log + 1] = entry
+    while #log > 5000 do table.remove(log, 1) end
 end
+F.Log = Log
 
 local ACT = {}
 
@@ -250,12 +283,22 @@ function ACT.search(e)
     C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(e.item), SORTS, true)
 end
 
+function ACT.scan()
+    local keys = {}
+    F.scan = { items = {}, busy = true, keys = {} }
+    for _, e in ipairs(F.List()) do
+        keys[#keys + 1] = C_AuctionHouse.MakeItemKey(e.item)
+        F.scan.items[e.item] = { qty = 0 } -- not in the results = nothing listed
+    end
+    C_AuctionHouse.SearchForItemKeys(keys, SORTS)
+end
+
 function ACT.bid(e, step)
     local L, r = Live(e.item), step.row
     for i, row in ipairs(L.rows) do if row == r then table.remove(L.rows, i) break end end
     e.bought, e.paid = e.bought + r.qty, e.paid + r.buyout
     L.undo = { at = GetTime(), qty = r.qty, paid = r.buyout }
-    Log(e, "buy", r.qty, r.unit)
+    Log(e, "buy", r.qty, r.unit, { total = r.buyout })
     C_AuctionHouse.PlaceBid(r.auctionID, r.buyout)
 end
 
@@ -273,13 +316,14 @@ end
 
 function ACT.quote(e, step)
     Live(e.item).quote = { qty = step.qty, expect = step.expect }
+    Log(e, "quote", step.qty, nil, { expect = step.expect })
     C_AuctionHouse.StartCommoditiesPurchase(e.item, step.qty)
 end
 
 function ACT.confirm(e)
     local L = Live(e.item)
     local q = L.quote
-    if not F.QuoteOK(e, q) then L.quote = nil return end -- re-checked at press time
+    if not F.QuoteOK(e, q) then L.quote = nil Log(e, "ignored", q and q.qty, q and q.unit, { total = q and q.total }) return end
     L.buying, L.quote, L.rows = q, nil, nil
     C_AuctionHouse.ConfirmCommoditiesPurchase(e.item, q.qty)
 end
@@ -340,7 +384,41 @@ local function Watched(item) return item and F.Get(item) and Live(item) end
 local function GotRows(item, market, rows)
     local L = Live(item)
     L.rows, L.market, L.searching, L.at = rows, market, false, GetTime()
+    local e, units, cheap = F.Get(item), 0, 0
+    for _, r in ipairs(rows) do
+        units = units + r.qty
+        if e and e.buy and r.unit <= e.buy then cheap = cheap + r.other end
+    end
+    local mine = LowestMine(rows)
+    Log(e, "search", units, LowestOther(rows), { rows = #rows, cheap = cheap, mine = mine and mine.unit, market = market })
 end
+
+-- Browse results from a scan of the whole list. Only ours: the AH's own browsing fires these too.
+local function GotBrowse(added)
+    local scan = F.scan
+    if not (scan.busy or (added and scan.at and GetTime() - scan.at < 5)) then return end
+    for _, r in ipairs(Safe(C_AuctionHouse.GetBrowseResults) or {}) do
+        local id = r.itemKey and r.itemKey.itemID
+        if id and scan.items[id] then
+            scan.items[id] = { min = r.minPrice, qty = r.totalQuantity or 0, mine = r.containsOwnerItem }
+        end
+    end
+    scan.busy, scan.at = false, GetTime()
+    -- Select the first item that's at or under its buy price, unless the selected one is.
+    local sel, cheapList = F.Selected(), {}
+    for _, e in ipairs(F.List()) do
+        if F.ScanCheap(e) then cheapList[#cheapList + 1] = e.item end
+    end
+    if not (sel and F.ScanCheap(sel)) and cheapList[1] then DB().sel = cheapList[1] end
+    if not added then
+        local seen = {}
+        for id, r in pairs(scan.items) do seen[#seen + 1] = id .. "=" .. (r.min or "-") .. "x" .. (r.qty or 0) end
+        table.sort(seen)
+        Log(nil, "scan", #seen, nil, { items = table.concat(seen, ","), cheap = table.concat(cheapList, ",") })
+    end
+end
+function events.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED() GotBrowse(false) end
+function events.AUCTION_HOUSE_BROWSE_RESULTS_ADDED() GotBrowse(true) end
 
 function events.COMMODITY_SEARCH_RESULTS_UPDATED(item)
     if not Watched(item) then return end
@@ -381,7 +459,9 @@ function events.COMMODITY_PRICE_UPDATED(unit, total)
     local e, L = Quoting()
     if not (L and L.quote) then return end
     L.quote.unit, L.quote.total = unit, total
-    if not F.QuoteOK(e, L.quote) then
+    local ok = F.QuoteOK(e, L.quote)
+    Log(e, ok and "quoted" or "ignored", L.quote.qty, unit, { total = total, expect = L.quote.expect })
+    if not ok then
         L.quote, L.rows = nil, nil -- off terms: ignore it; the server lets an unconfirmed quote lapse
         if DEFAULT_CHAT_FRAME then
             DEFAULT_CHAT_FRAME:AddMessage(("|cffffd100Goldmine|r: flip quote of %s was off your terms; ignored, search again."):format(Money(total or 0)))
@@ -399,13 +479,16 @@ function events.COMMODITY_PURCHASE_SUCCEEDED()
     local e, L = Quoting()
     if not (e and L.buying) then return end
     e.bought, e.paid = e.bought + L.buying.qty, e.paid + (L.buying.total or 0)
-    Log(e, "buy", L.buying.qty, L.buying.unit)
+    Log(e, "buy", L.buying.qty, L.buying.unit, { total = L.buying.total })
     L.buying = nil
 end
 
 function events.COMMODITY_PURCHASE_FAILED()
-    local _, L = Quoting()
-    if L then L.buying = nil end
+    local e, L = Quoting()
+    if L then
+        if L.buying then Log(e, "failed", L.buying.qty, L.buying.unit) end
+        L.buying = nil
+    end
 end
 
 function events.AUCTION_HOUSE_SHOW_ERROR()
@@ -413,6 +496,7 @@ function events.AUCTION_HOUSE_SHOW_ERROR()
         local u, e = L.undo, F.Get(item)
         if u and e and GetTime() - u.at <= ERROR_GRACE then
             e.bought, e.paid, L.undo = e.bought - u.qty, e.paid - u.paid, nil
+            Log(e, "failed", u.qty, nil, { total = u.paid })
         end
     end
 end
@@ -429,6 +513,38 @@ local function Text(parent, template)
     local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlightSmall")
     fs:SetJustifyH("LEFT")
     return fs
+end
+
+-- A scroll bar for a list pane, plus the mouse wheel over the pane. get/set read and change the
+-- list's offset; the bar's range is set on each refresh (SetRange).
+local function Scroller(pane, get, set)
+    local s = CreateFrame("Slider", nil, pane)
+    s:SetOrientation("VERTICAL")
+    s:SetWidth(10)
+    s:SetPoint("TOPRIGHT", 0, 0)
+    s:SetPoint("BOTTOMRIGHT", 0, 0)
+    s:SetThumbTexture("Interface\\Buttons\\UI-ScrollBar-Knob")
+    s:SetValueStep(1)
+    s:SetObeyStepOnDrag(true)
+    local track = s:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(0, 0, 0, 0.35)
+    s:SetScript("OnValueChanged", function(_, v)
+        v = math.floor(v + 0.5)
+        if v ~= get() then set(v) F.Refresh() end
+    end)
+    pane:EnableMouseWheel(true)
+    pane:SetScript("OnMouseWheel", function(_, delta)
+        set(math.max(0, math.min(get() - delta * 3, s.max or 0)))
+        F.Refresh()
+    end)
+    function s.SetRange(self, max)
+        self.max = max
+        self:SetMinMaxValues(0, max)
+        self:SetValue(get())
+        if max > 0 then self:Show() else self:Hide() end
+    end
+    return s
 end
 
 local function Button(parent, w, h, label)
@@ -521,19 +637,30 @@ local function Build()
     f.addHint:SetPoint("TOPLEFT", 14, -54)
     f.addHint:SetText("|cff999999Click the box, then shift-click an item; or drag one onto it; or type an id.|r")
 
-    f.rows = {}
+    f.itemPane = CreateFrame("Frame", nil, f)
+    f.itemPane:SetPoint("TOPLEFT", 12, -70)
+    f.itemPane:SetSize(298, ROWS * 16)
+    f.rows, f.rowOffset = {}, 0
     for i = 1, ROWS do
-        local row = CreateFrame("Button", nil, f)
-        row:SetSize(290, 16)
-        row:SetPoint("TOPLEFT", 14, -70 - (i - 1) * 16)
+        local row = CreateFrame("Button", nil, f.itemPane)
+        row:SetSize(284, 16)
+        row:SetPoint("TOPLEFT", 2, -(i - 1) * 16)
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
         row.text = Text(row)
         row.text:SetPoint("LEFT")
-        row.text:SetWidth(290)
+        row.text:SetWidth(180)
+        row.text:SetWordWrap(false)
+        row.right = Text(row)
+        row.right:SetPoint("RIGHT", -2, 0)
+        row.right:SetWidth(104)
+        row.right:SetJustifyH("RIGHT")
         row:SetScript("OnClick", function(self)
             if self.item then DB().sel = self.item F.Refresh() end
         end)
         f.rows[i] = row
     end
+    f.itemBar = Scroller(f.itemPane, function() return f.rowOffset end, function(v) f.rowOffset = v end)
 
     local y = -70 - ROWS * 16 - 8
     f.title = Text(f, "GameFontNormalLarge")
@@ -591,11 +718,14 @@ local function Build()
         h:SetJustifyH(c[4])
         h:SetText("|cff999999" .. c[1] .. "|r")
     end
+    f.listPane = CreateFrame("Frame", nil, f)
+    f.listPane:SetPoint("TOPLEFT", x0 - 2, -66)
+    f.listPane:SetSize(258, LIST_ROWS * 17)
     f.listRows, f.listOffset = {}, 0
     for i = 1, LIST_ROWS do
-        local row = CreateFrame("Frame", nil, f)
-        row:SetSize(250, 16)
-        row:SetPoint("TOPLEFT", x0 - 2, -66 - (i - 1) * 17)
+        local row = CreateFrame("Frame", nil, f.listPane)
+        row:SetSize(244, 16)
+        row:SetPoint("TOPLEFT", 0, -(i - 1) * 17)
         row.bg = row:CreateTexture(nil, "BACKGROUND")
         row.bg:SetAllPoints()
         row.cols = {}
@@ -608,13 +738,9 @@ local function Build()
         end
         f.listRows[i] = row
     end
+    f.listBar = Scroller(f.listPane, function() return f.listOffset end, function(v) f.listOffset = v end)
     f.listMore = Text(f)
     f.listMore:SetPoint("TOPLEFT", x0, -66 - LIST_ROWS * 17 - 2)
-    f:EnableMouseWheel(true)
-    f:SetScript("OnMouseWheel", function(_, delta)
-        f.listOffset = math.max(0, f.listOffset - delta * 4)
-        F.Refresh()
-    end)
     f:Hide()
     return f
 end
@@ -646,6 +772,7 @@ local function RefreshList(sel, steps)
         ui.listHead:SetText(("Listings: %d  %s%ds ago|r"):format(#rows, age > STALE and "|cffff6060" or "|cff999999", age))
     end
     ui.listOffset = math.min(ui.listOffset, math.max(#rows - LIST_ROWS, 0))
+    ui.listBar:SetRange(math.max(#rows - LIST_ROWS, 0))
     for i, row in ipairs(ui.listRows) do
         local r = rows[i + ui.listOffset]
         if r then
@@ -660,7 +787,7 @@ local function RefreshList(sel, steps)
         end
     end
     local below = #rows - LIST_ROWS - ui.listOffset
-    ui.listMore:SetText(below > 0 and ("|cff999999%d more (scroll)|r"):format(below) or "")
+    ui.listMore:SetText(below > 0 and ("|cff999999%d more below|r"):format(below) or "")
 end
 
 local function MoneyText(c) return c and ns.FormatMoney(c):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") or "" end
@@ -668,13 +795,24 @@ local function MoneyText(c) return c and ns.FormatMoney(c):gsub("|c%x%x%x%x%x%x%
 function F.Refresh()
     if not (ui and ui:IsShown()) then return end
     local list, sel = F.List(), F.Selected()
+    ui.rowOffset = math.min(ui.rowOffset, math.max(#list - ROWS, 0))
+    ui.itemBar:SetRange(math.max(#list - ROWS, 0))
     for i, row in ipairs(ui.rows) do
-        local e = list[i]
+        local e = list[i + ui.rowOffset]
         row.item = e and e.item
         if e then
             local mark = (sel and e.item == sel.item) and "|cffffd100> |r" or "  "
-            row.text:SetText(("%s%s  |cff999999<= %s -> %s  %d/%s|r"):format(mark, e.name or ItemName(e.item),
-                e.buy and Money(e.buy) or "?", e.sell and Money(e.sell) or "?", e.bought or 0, e.want or "?"))
+            row.text:SetText(("%s%s |cff999999%d/%s|r"):format(mark, e.name or ItemName(e.item), e.bought or 0, e.want or "?"))
+            -- The last scan's lowest price for it (green when at or under your buy price).
+            local r = F.ScanFresh() and F.scan.items[e.item]
+            if r and r.min then
+                local cheap = F.ScanCheap(e)
+                row.right:SetText((cheap and "|cff40ff40" or "|cffbbbbbb") .. MoneyText(r.min) .. "|r")
+                if cheap then row.bg:SetColorTexture(0.2, 1, 0.2, 0.15) else row.bg:SetColorTexture(0, 0, 0, 0) end
+            else
+                row.right:SetText(r and "|cff999999none up|r" or ("|cff999999<= " .. (e.buy and MoneyText(e.buy) or "?") .. "|r"))
+                row.bg:SetColorTexture(0, 0, 0, 0)
+            end
             row:Show()
         else
             row:Hide()
@@ -795,6 +933,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         F.ctx.ah = false
         for _, L in pairs(F.live) do L.quote, L.searching, L.rows = nil, false, nil end
+        F.scan = { items = {} }
         if ui then ui:Hide() end
     elseif events[event] then
         events[event](...)

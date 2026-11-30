@@ -226,7 +226,7 @@ class MarketDataTests(unittest.TestCase):
                                       "get_account", "get_inventory", "get_owned_auctions", "get_ledger",
                                       "get_recipes", "get_craft_results", "get_token_price", "get_item_info",
                                       "get_auction_mail", "get_crafting_orders", "get_risk_status", "get_paper_scorecard",
-                                      "get_listings", "get_flips"})
+                                      "get_listings", "get_flips", "get_flip_log"})
         self.assertEqual({n for n, t in tools.items() if not t["annotations"]["readOnlyHint"]},
                          {"publish_plan", "journal_write"})
         res = self.rpc("tools/call", {"name": "get_price_history", "arguments": {
