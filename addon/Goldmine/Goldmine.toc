@@ -12,4 +12,5 @@ Goldmine.lua
 Market.lua
 Advice.lua
 TaskQueue.lua
+Flip.lua
 Browser.lua

@@ -355,5 +355,24 @@ def render_lua(plan: dict | None, now: int | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
+FLIP_PLAN = "flipdesk"
+
+
 def addon_tasks(conn, now: int | None = None) -> str:
-    return render_lua(active_plan(conn, now), now)
+    """The active plan, plus a buy task per in-game flip order (flips.py). With no real plan to add
+    them to (none, or a paper one, whose buttons stay disabled), the orders ship as a plan of their own."""
+    from . import flips  # flips reads task_results; imported late like risk
+    now = now or int(time.time())
+    plan = active_plan(conn, now)
+    base = plan if plan and not plan["paper"] else None
+    orders = flips.game_orders(conn, base["plan"] if base else FLIP_PLAN)
+    if orders:
+        taken = {t["id"] for t in base["tasks"]} if base else set()
+        orders = [t for t in orders if t["id"] not in taken]
+        if base:
+            plan = {**base, "tasks": base["tasks"] + orders,
+                    "budget_min": base["budget_min"] + sum(t["est_min"] for t in orders)}
+        else:
+            plan = normalize({"plan": FLIP_PLAN, "created": now, "expires": now + 3 * 86400,
+                              "budget_min": len(orders), "tasks": orders}, now)
+    return render_lua(plan, now)

@@ -392,6 +392,62 @@ def _deal_dict(d: pricing.Deal, names, labels: dict) -> dict:
             "sold_per_day": round(d.sold_per_day, 2)}
 
 
+def listings(conn, market: str, item) -> dict:
+    """The item's open listings as of the market's latest snapshot, cheapest first, grouped by unit
+    price and stack size: what buying out "everything up to X" would take, one auction at a time."""
+    mid = _market_mid(conn, market)
+    item_id = resolve_items(conn, item)[0]
+    rows = conn.execute("""SELECT unit_price, qty_last, COUNT(*), MIN(first_snap) FROM auctions
+                           WHERE market_id = ? AND item_id = ? AND ended_snap IS NULL AND unit_price IS NOT NULL
+                           GROUP BY unit_price, qty_last ORDER BY unit_price, qty_last""", (mid, item_id)).fetchall()
+    snaps = sorted({r[3] for r in rows})
+    first = dict(conn.execute(f"SELECT id, last_modified FROM snapshots WHERE id IN ({','.join('?' * len(snaps))})",
+                              snaps).fetchall()) if snaps else {}
+    out, units, cost = [], 0, 0
+    for price, qty, n, snap in rows:
+        units += qty * n
+        cost += price * qty * n
+        out.append({"unit_price": price, "stack": qty, "auctions": n, "units": qty * n,
+                    "cum_units": units, "cum_cost": cost, "first_seen": first.get(snap)})
+    last = _latest(conn, market)
+    return {"market": market, "item_id": item_id, "name": _names(conn, [item_id])[item_id], "as_of": last,
+            "as_of_iso": iso(last), "units": units, "listings": out}
+
+
+def parse_item_input(text: str) -> str:
+    """An item as typed or pasted: an in-game link (|Hitem:1710:...|h[Name]|h), "[Name]", a name or an id."""
+    text = (text or "").strip()
+    item_id, name = ledger.parse_item(text)
+    if item_id:
+        return str(item_id)
+    return (name or "").strip().strip("[]").strip()
+
+
+def flip_item(conn, market: str, item: str, days: int = 14) -> dict:
+    """Everything the flip desk needs about one item in one market, without building the whole
+    market's price table: latest state, open listings, daily history and TSM's numbers."""
+    query = parse_item_input(item)
+    if not query:
+        raise HTTPException(400, "paste an item link, or type a name or id")
+    book = listings(conn, market, query)
+    item_id = book["item_id"]
+    now = current_prices(conn, market, [item_id])["items"][0]
+    hist = price_history(conn, market, item_id, since=(book["as_of"] or int(time.time())) - days * 86400,
+                         until=book["as_of"], resolution="daily", limit=days + 2)["rows"] if book["as_of"] else []
+    game, reg = _market_game(conn, market)
+    their = tsm.lookup(conn, game, reg, [item_id], tsm.realm_slug(load_config(), market)).get(item_id) or {}
+    meta = None
+    try:
+        row = conn.execute("SELECT stack_size, sell_price FROM item_meta WHERE item_id = ?", (item_id,)).fetchone()
+        meta = {"stack_size": row[0], "vendor_price": row[1]} if row else None
+    except sqlite3.OperationalError:  # no game DB attached
+        pass
+    return {**book, "game": game, "current": {k: now.get(k) for k in STATE_KEYS},
+            "daily": [{k: r[k] for k in ("time", "min_price", "p10", "median", "close_min_price", "quantity",
+                                         "sold")} for r in hist],
+            "tsm": their, "meta": meta}
+
+
 MAX_CRAFTS = 1000  # crafts per market set per request
 
 
@@ -460,6 +516,11 @@ def api_items(q: str, limit: int | None = None, offset: int = 0, user: User = De
 @router.get("/current")
 def api_current(market: str, item: list[str] = Query(...), user: User = Depends(auth.market_user)):
     return _run(current_prices, market, item)
+
+
+@router.get("/listings")
+def api_listings(market: str, item: str, user: User = Depends(auth.market_user)):
+    return _run(listings, market, parse_item_input(item))
 
 
 @router.get("/region")

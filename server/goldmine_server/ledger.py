@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS recipe_reagents (
 );
 CREATE TABLE IF NOT EXISTS inventory (
     owner     TEXT NOT NULL,          -- Name-Realm, or "warband"
-    location  TEXT NOT NULL,          -- bags | bank | warband
+    location  TEXT NOT NULL,          -- bags | bank | mail | warband
     item_id   INTEGER NOT NULL,
     count     INTEGER NOT NULL,
     updated   INTEGER,
@@ -224,6 +224,17 @@ CREATE TABLE IF NOT EXISTS item_meta (    -- from the game client's GetItemInfo
     updated      INTEGER,
     name         TEXT
 );
+CREATE TABLE IF NOT EXISTS flip_log (   -- the in-game flip window's GoldmineDB.flipLog
+    id        TEXT PRIMARY KEY,           -- Char-Realm:f<seq>
+    char_key  TEXT,
+    ts        INTEGER NOT NULL,
+    item_id   INTEGER,
+    kind      TEXT NOT NULL,              -- scan | search | quote | quoted | ignored | buy | failed | post
+    qty       INTEGER,
+    price     INTEGER,                    -- copper per unit
+    data      TEXT                        -- JSON: the entry's other fields
+);
+CREATE INDEX IF NOT EXISTS flip_log_ts ON flip_log (ts);
 DROP VIEW IF EXISTS transactions_view;
 CREATE VIEW transactions_view AS
 SELECT id, char_key AS character,
@@ -333,8 +344,30 @@ def import_data(conn: sqlite3.Connection, data: dict, source: str) -> tuple[int,
         )
     import_market_data(conn, data, chars)
     tasks.import_results(conn, data)
+    import_flip_log(conn, data)
     conn.commit()
     return conn.execute(count).fetchone()[0] - before, len(log)
+
+
+_FLIP_COLS = ("id", "c", "t", "item", "kind", "qty", "price")
+
+
+def import_flip_log(conn: sqlite3.Connection, data: dict) -> int:
+    """Store GoldmineDB.flipLog: what the flip window searched, saw, quoted, bought and posted.
+    Entries from before ids existed get one from their contents."""
+    log = data.get("flipLog") or []
+    if isinstance(log, dict):
+        log = [log[k] for k in sorted(log)]
+    n = 0
+    for e in log:
+        if not isinstance(e, dict) or not e.get("kind") or not isinstance(e.get("t"), int):
+            continue
+        eid = e.get("id") or ":".join(str(e.get(k, "")) for k in ("c", "t", "kind", "item", "qty", "price"))
+        extra = {k: v for k, v in e.items() if k not in _FLIP_COLS}
+        n += conn.execute("INSERT OR IGNORE INTO flip_log VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                          (str(eid), e.get("c"), e["t"], e.get("item"), str(e["kind"]), e.get("qty"), e.get("price"),
+                           json.dumps(extra, ensure_ascii=False) if extra else None)).rowcount
+    return n
 
 
 def _pairs(flat, width):
@@ -393,7 +426,7 @@ def import_market_data(conn: sqlite3.Connection, data: dict, chars: dict) -> Non
                                   skill_seen=excluded.skill_seen""",
                              (key, prof, info.get("rank"), info.get("max"), info.get("line"), info.get("t")))
         inv = c.get("inventory") or {}
-        for loc in ("bags", "bank"):
+        for loc in ("bags", "bank", "mail"):
             if loc in inv:
                 conn.execute("DELETE FROM inventory WHERE owner = ? AND location = ?", (key, loc))
                 conn.executemany("INSERT INTO inventory VALUES (?, ?, ?, ?, ?)",

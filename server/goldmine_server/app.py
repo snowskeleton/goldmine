@@ -15,7 +15,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, db, ledger, market, marketdata, mcp_server, oauth, releases, services, settings, sim, tasks
+from . import auth, db, flips, ledger, market, marketdata, mcp_server, oauth, pricing, releases, services, settings, sim, tasks
 from .auth import User
 from .collector import collector, load_config
 
@@ -221,6 +221,71 @@ def reports_page(request: Request, kind: str = "crafts", item: str = "", days: i
 @app.get("/web/timing")
 def web_timing(request: Request, item: str, user: User = Depends(auth.require_user)):
     return services.timing_json(user.id, item)
+
+
+# ---------------------------------------------------------------------------
+# Flip desk: plan a buy-out-and-repost on one item, then track it stack by stack
+# ---------------------------------------------------------------------------
+
+@app.get("/flip", response_class=HTMLResponse)
+def flip_page(request: Request, market: str = "", item: str = ""):
+    user = signed_in(request)
+    if not user:
+        return to_signin(request)
+    conn = db.user_conn(user.id)
+    try:
+        markets = [{"name": n, "game": g or "retail", "kind": k} for n, g, k in conn.execute(
+            "SELECT name, game, kind FROM markets WHERE mid IS NOT NULL AND kind != 'all-realms' ORDER BY name")]
+        try:  # the markets the user's characters trade on come first
+            mine = [m for st in pricing.build_sets(conn, load_config()) if st.chars for m in st.markets]
+        except Exception:
+            mine = []
+    finally:
+        conn.close()
+    rank = {n: i for i, n in enumerate(dict.fromkeys(mine))}
+    markets.sort(key=lambda m: (m["name"] not in rank, rank.get(m["name"], 0), m["name"]))
+    return page(request, "flip.html", user, markets=markets, mine=list(rank), market=market, item=item)
+
+
+@app.get("/web/flip/item")
+def web_flip_item(market: str, item: str, user: User = Depends(auth.require_user)):
+    out = marketdata._run(marketdata.flip_item, market, item, user_id=user.id)
+    return {**out, "wowhead": services.reports.wowhead_url(out["item_id"], out["game"])}
+
+
+@app.get("/web/flips")
+def web_flips(status: str | None = None, user: User = Depends(auth.require_user)):
+    conn = db.user_conn(user.id)
+    try:
+        return {"flips": flips.list_flips(conn, status)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    finally:
+        conn.close()
+
+
+@app.post("/web/flips")
+def web_flip_save(flip: dict = Body(...), user: User = Depends(auth.require_user)):
+    conn = db.user_conn(user.id)
+    try:
+        return flips.save(conn, flip)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    finally:
+        conn.close()
+
+
+@app.post("/web/flips/{flip_id}/delete")
+def web_flip_delete(flip_id: int, user: User = Depends(auth.require_user)):
+    conn = db.user_conn(user.id)
+    try:
+        if not flips.delete(conn, flip_id):
+            raise HTTPException(404, f"no flip {flip_id}")
+        return {"deleted": flip_id}
+    finally:
+        conn.close()
 
 
 # ---------------------------------------------------------------------------

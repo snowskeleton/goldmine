@@ -566,9 +566,15 @@ local function ScanMail()
             table.insert(byKey[m.k], m)
         end
     end
-    local used = {}
+    local used, inMail = {}, {}
     for i = 1, GetInboxNumItems() do
         local _, _, sender, subject, money, cod, daysLeft, hasItem = GetInboxHeaderInfo(i)
+        if hasItem and GetInboxItem then -- every item waiting in the mailbox, AH mail or not
+            for a = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
+                local got, _, id, _, n = pcall(GetInboxItem, i, a)
+                if got and id then inMail[id] = (inMail[id] or 0) + (n or 1) end
+            end
+        end
         local kind, subjectItem = MailKind(subject)
         local ok, invoiceType, itemName, player, bid, buyout, deposit, consignment, _, _, _, count
         if GetInboxInvoiceInfo then
@@ -605,6 +611,10 @@ local function ScanMail()
                 used[m] = true
             end
         end
+    end
+    if ns.char then
+        ns.char.inventory = ns.char.inventory or {}
+        ns.char.inventory.mail, ns.char.inventory.mailAt = inMail, now
     end
     if #db.mail > MAX_MAIL + 500 then
         local kept = {}

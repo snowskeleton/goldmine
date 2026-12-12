@@ -306,6 +306,20 @@ class ServerFlow(unittest.TestCase):
         text = api.get("/api/v1/report/timing?item=2589&utc_offset=-5", headers=h).text
         self.assertIn("UTC-5", text)
 
+    def test_11c_flip_desk(self):
+        self.assertEqual(self.admin.get("/flip").status_code, 200)
+        f = {"market": "us-forever-horde-114", "item_id": 1710, "name": "Greater Healing Potion",
+             "plan": {"sell": 360, "stack": 5}, "events": [{"kind": "buy", "t": 1, "qty": 5, "price": 200}]}
+        r = self.admin.post("/web/flips", json=f)
+        self.assertEqual(r.status_code, 200, r.text)
+        fid = r.json()["id"]
+        self.assertEqual([x["id"] for x in self.admin.get("/web/flips").json()["flips"]], [fid])
+        self.assertEqual(self.admin.post("/web/flips", json={**f, "item_id": "x"}).status_code, 400)
+        with TestClient(app) as stranger:  # signed out
+            self.assertEqual(stranger.get("/web/flips").status_code, 401)
+        self.assertEqual(self.admin.post(f"/web/flips/{fid}/delete").json(), {"deleted": fid})
+        self.assertEqual(self.admin.post(f"/web/flips/{fid}/delete").status_code, 404)
+
     def test_12_settings_and_markets(self):
         r = self.admin.post("/settings", data={"client_id": "abc", "client_secret": "s3cret", "collect_minutes": 30,
                                                "auto_collect": "1"})

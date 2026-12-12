@@ -85,16 +85,19 @@ def account(conn, realm: str | None = None) -> dict:
             "total_gold": sum(c["gold"] for c in out) + (warband["gold"] or 0), "wow_token": tokens}
 
 
+LOCATIONS = ("bags", "bank", "mail", "warband")
+
+
 def inventory(conn, char: str | None = None, location: str | None = None, items=None,
               limit: int | None = None, offset: int = 0) -> dict:
-    """Item counts across bags, bank and the warband bank, one entry per item with who holds it."""
+    """Item counts across bags, bank, mailbox and the warband bank, one entry per item with who holds it."""
     sql, params = "SELECT owner, location, item_id, count, updated FROM inventory WHERE 1=1", []
     if char:
         clause, p = _char_clause(char, "owner")
         sql, params = sql + clause, params + p
     if location:
-        if location not in ("bags", "bank", "warband"):
-            raise HTTPException(400, "location must be bags, bank or warband")
+        if location not in LOCATIONS:
+            raise HTTPException(400, "location must be bags, bank, mail or warband")
         sql, params = sql + " AND location = ?", params + [location]
     if items:
         ids = resolve_items(conn, items)
@@ -345,6 +348,34 @@ def auction_mail(conn, since=None, char: str | None = None, kind: str | None = N
                       "unit_price": (r["buyout"] or r["bid"]) // r["quantity"]
                       if r["quantity"] and (r["buyout"] or r["bid"]) else None}
                      for r in page]}
+
+
+def flip_log(conn, since=None, char: str | None = None, item=None, kind: str | None = None,
+             limit: int | None = None, offset: int = 0) -> dict:
+    """The in-game flip window's log, newest first: scans of the whole list, item searches (rows,
+    lowest other price, units at or under the buy price), quotes, buys, failures and posts."""
+    since_ts = _since(since, 7)
+    clause, params = _char_clause(char)
+    sql, params = f"SELECT * FROM flip_log WHERE ts >= ?{clause}", [since_ts] + params
+    if kind:
+        sql, params = sql + " AND kind = ?", params + [kind]
+    if item:
+        ids = resolve_items(conn, item)
+        sql, params = sql + f" AND item_id IN ({','.join('?' * len(ids))})", params + ids
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(sql + " ORDER BY ts DESC, rowid DESC", params).fetchall()
+    finally:
+        conn.row_factory = None
+    page, meta = _page(rows, limit, offset)
+    names = _names(conn, [r["item_id"] for r in page if r["item_id"]])
+    out = []
+    for r in page:
+        e = {"id": r["id"], "character": r["char_key"], "ts": r["ts"], "ts_iso": iso(r["ts"]), "kind": r["kind"],
+             "item_id": r["item_id"], "item_name": names.get(r["item_id"]), "qty": r["qty"], "price": r["price"]}
+        e.update(json.loads(r["data"]) if r["data"] else {})
+        out.append(e)
+    return {"since": since_ts, "since_iso": iso(since_ts), **meta, "log": out}
 
 
 ORDER_TYPES = {0: "public", 1: "guild", 2: "personal", 3: "patron"}

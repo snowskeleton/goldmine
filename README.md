@@ -13,6 +13,7 @@ addon/Goldmine/
   Advice.lua      price tooltips, /goldmine crafts, /goldmine deals (from Data.lua)
   Data.lua        downloaded from the server by `goldmine.py push` (not in git; the addon works without it)
   TaskQueue.lua   the trader's task queue window, /goldmine tasks (from Tasks.lua)
+  Flip.lua        the flip window beside the AH, /goldmine flip (Bindings.xml: its key bindings)
   Browser.lua     the data window (/goldmine): everything above, a tab per kind of data
   Tasks.lua       the active trader plan, downloaded by `goldmine.py push` (not in git; optional like Data.lua)
 server/           Goldmine server (Docker): does all the work and stores everything
@@ -115,6 +116,7 @@ product in the install's `.build.info`: `1.60.1` -> `16001`).
 | `/goldmine stats` | number of stored entries, oldest entry |
 | `/goldmine debug` | print every money change as it happens (good for checking labels) |
 | `/goldmine prune <days>` | drop old entries from SavedVariables. **Sync first.** |
+| `/goldmine flip [item link] [buy] [qty] [sell]` | show the flip window, optionally adding an item (e.g. `/goldmine flip [Breath of Wind] 8s 40 10s`); see [Flipping in game](#flipping-in-game) |
 | `/goldmine tasks` | show/hide the trader's task queue (opens by itself at the AH, mailbox, a merchant or a profession window when it has tasks there) |
 
 **The data window** (`/goldmine`, Esc closes it, drag to move) shows everything the addon has
@@ -126,7 +128,8 @@ stored in SavedVariables, read-only, one tab each:
   (item, NPC, recipient, quest, zone).
 - **AH scans**: each search you ran: item, lowest price, quantity listed, price levels.
 - **Auctions**: your own auctions, per character, as of the last time the AH reported them.
-- **Inventory**: bags, bank and warband bank, sorted by market value (from Data.lua).
+- **Inventory**: bags, bank and warband bank, sorted by market value (from Data.lua). Items
+  waiting in the mailbox are counted too (as of the last time the mailbox was open) and uploaded.
 - **Recipes**: every catalogued recipe: profession and skill, yield, crafting skill vs
   difficulty, reagents. Professions not catalogued yet are listed too.
 - **Crafts**: every craft result, with quality, procs (multicraft, resourcefulness,
@@ -334,6 +337,104 @@ namespaces exist (Forever's is `dynamic-forever-us`) and `python -m goldmine_ser
 `docker compose -f server/docker-compose.yml exec goldmine`.) Until the API serves Forever,
 browsing the AH in game is the price source.
 
+## Flipping in game
+
+The **flip window** (`Flip.lua`) sits beside the auction house (it opens with the AH once you have
+an item in it, or with `/goldmine flip`; drag it anywhere). It's for flips like: an item normally
+goes for 10s, a pile is listed at 8s; buy all the 8s ones, post them back a stack at a time at 10s
+until they're gone, and buy anyone else's new 8s listings along the way.
+
+- **Your list**: click the box and shift-click an item (from your bags, the AH or chat), drag an
+  item from your bags onto it, or type its id, and press Add; then set
+  **Buy at or below** (per unit), **Buy up to** (units, in all), **Sell at** and **Post stacks of**.
+  Prices are `8s`, `1g 20s`, `8s50c`, or bare silver (`3.74`). Sell starts at the server's
+  market value from Data.lua when it has one. Click a row to select it; the list scrolls (mouse
+  wheel or its scroll bar) when it's longer than the window. The list is kept in SavedVariables,
+  with how many you've bought and what you paid.
+- **Three buttons, one AH call per press.** **Search**, **Buy** and **Sell** each do one job and
+  never change; each has a key binding (**Goldmine → Flip: search / buy / sell / search & buy**, under Esc →
+  Options → Keybindings). The window shows what each would do next and greys out the ones with
+  nothing to do, so a press never does something you didn't mean:
+  - **Search** looks at the whole list at once when it has more than one item: one browse query
+    returns each item's lowest price and quantity, shown on its row (green at or under your buy
+    price), and the first cheap one gets selected. When the selected item is cheap, the next Search
+    looks at its own listings, which Buy works from; otherwise it scans the list again. Untick an
+    item's box to leave it out of the scan, or untick **Scan list** (next to Add) to turn scanning
+    off; with scanning off or fewer than two ticked items, Search just searches the selected item.
+    Buy needs listings under 15 seconds old.
+  - **Buy** buys the cheapest listing at or under your price that isn't yours, while you still want
+    more: one auction per press for item auctions, without searching again in between; for
+    commodities a quote for everything at or under your price (up to what you still want), then
+    **Buy** again to confirm (Blizzard makes a commodity buy two calls, each its own press). A
+    quote is only confirmed on the terms it was asked on: the same quantity, still no more than you
+    want, no unit over your buy price, and a total no higher than the listings showed. A quote off
+    those terms is ignored the moment it arrives (and said so in chat); search and Buy again.
+  - **Sell** posts one stack (your stack size, or what's left in your bags) at your sell price,
+    whatever else is listed: no undercutting, no cancelling, no search needed.
+  - **Search & Buy** (the wide button above them, with its own key binding) does Buy when Buy has
+    something to do and Search otherwise, so you can mash one key to search, buy whatever comes up
+    at your price, confirm, and search again. Still one AH call per press.
+  Nothing searches, buys, posts or cancels on its own: WoW allows addons one AH action per hardware
+  press, and Goldmine never chains them.
+- **Listings**: the right half of the window lists the last search like the AH does, cheapest
+  first: unit price, quantity, running total of units, and a tag: **> Buy** on the auction Buy
+  takes next, **Cheap** on others at or under your buy price, **Yours** on your own. The header
+  says how old the search is (red once it's too old to buy from). Scroll with the mouse wheel or
+  the scroll bar.
+- What you buy arrives by mail; take it out to post it.
+- **Log**: every scan (each item's lowest price and quantity), item search (units listed, cheapest
+  not yours, units at or under your buy price), quote (asked, quoted, ignored), buy, failure and
+  post goes in `GoldmineDB.flipLog` with the item's buy and sell prices at the time. The client
+  uploads it after a `/reload` or logout and the server keeps it; assistants read it with
+  `get_flip_log`, next to `get_inventory` (bags, bank, mailbox, warband bank),
+  `get_owned_auctions` and `get_auction_mail`.
+
+## Flip desk
+
+The web UI's **Flip** page is for planning and keeping score away from the game (the trading itself
+happens in the [flip window](#flipping-in-game)): buy the cheap layer of an item, then repost it
+one stack at a time just under the next listing up, reposting whenever someone undercuts you.
+
+- **Load an item**: pick the market (your characters' markets come first, marked ★) and paste an
+  in-game item link (shift-click the item into chat, select, copy), or type `[Name]`, a name or an
+  id. A pasted link loads straight away. The page shows the lowest price, P10, median, units listed,
+  TSM's region sold/day and sale rate (Goldmine's own sold/day overcounts, so it isn't used), and
+  a daily chart of the lowest listing and P10 over the last two weeks.
+- **Plan**: the listings table is the item's open auctions as of the latest snapshot, grouped by
+  price and stack size, with the units and cost to buy everything up to each row and the profit
+  you'd make. Click a row to buy up to it. The planner buys whole auctions, cheapest first, within
+  your budget, and sells just under the cheapest listing it leaves up, but no higher than the
+  item's typical daily P10 (type a sell price to plan for a reset). It shows cost, revenue after
+  the 5% cut, profit, break-even price, how many units you must sell to get your gold back, how
+  many stacks to post, and how long TSM's sales rate says it takes, plus warnings (stale prices,
+  no TSM sales, listings below your price that sell first, prices above the two-week high). It
+  starts at the row that makes the most profit. Prices you type are silver unless you add g/s/c
+  (`3.74` = 3s 74c).
+- **Track**: **Start this flip** saves it (server side, so it shows on your phone too). Log each
+  buy, then the page walks you through the segments: **Post now** (one stack, at your price),
+  then, while it's up, **Sold**, **Undercut, repost** (enter their price; it cancels yours and
+  reposts under it, warning below break-even) or **Expired**. It keeps the count of units bought,
+  on the AH, in your bags and sold, profit so far, profit if the rest sells, and the break-even
+  price for what's left. Deposits you enter per stack count as lost on cancel or expiry. Every
+  step can be undone.
+- **Reminders**, while the page is open (a background tab works): a beep, a browser
+  notification (**Turn on notifications**) and a count in the tab title when a stack should be
+  posted (default after 60 s) and every 10 minutes while one is up. When the hourly snapshot
+  shows listings below your posted price, it says you've been undercut.
+- **Buy in game with one click per listing**: tick **Send the buy to the game** (or use
+  **In-game buy** on a tracked flip) to give the addon's task queue a buy order: up to N units at
+  or below your price. It's merged into `Tasks.lua` (added to the active real trader plan, or as a
+  plan of its own named `flipdesk`), so it arrives with the next push: `/reload` so the app syncs,
+  then `/reload` again to load it. At the AH the queue shows it; each click buys one listing, and
+  only at or below your price, checked live. What the game bought comes back with the next sync,
+  and **Add N to the log** records it on the flip. Re-sending an order starts a new count;
+  cancelling or finishing the flip takes it out of the game. Paper flips never go to the game.
+  Flip orders skip the trader's risk rules: they're your own orders.
+
+`GET /web/flip/item?market=&item=` is the page's item data and `/web/flips` (GET, POST, and
+`/web/flips/{id}/delete`) its storage, signed in with your passkey. Assistants get the listings
+from `get_listings` and your flips from `get_flips`.
+
 ## Tests
 
 ```bash
@@ -402,6 +503,18 @@ Task queue (retail), untested against a live client:
 - `C_Container.UseContainerItem` attaches a stack with the Send Mail tab open and sells it at a merchant.
   An attached stack shows as `isLocked` in the bag.
 - None of these calls is blocked as protected when it's made from the queue's own buttons.
+- Flip window: anchoring beside `AuctionHouseFrame`, shift-click filling the add box (hooked on
+  `ChatFrameUtil.InsertLink`, `ChatEdit_InsertLink` and `HandleModifiedItemClick`, whichever the
+  client has), dropping a dragged item on it, the key binding (`Bindings.xml`) counting as a hardware press for
+  `PlaceBid`/`ConfirmCommoditiesPurchase`/`PostItem`/`CancelAuction`, and `PostItem(loc, 24h, 1, nil,
+  unit x stack)` posting a whole stack of a non-commodity item.
+- Flip window scan: `C_AuctionHouse.SearchForItemKeys(keys, sorts)` searching every listed item in one
+  call from a button press, `AUCTION_HOUSE_BROWSE_RESULTS_UPDATED` / `GetBrowseResults()` giving
+  `minPrice` and `totalQuantity` per item (for commodities too), and the list's scroll bar
+  (`Slider` with `UI-ScrollBar-Knob`).
+- Mailbox inventory: `GetInboxItem(i, attachment)` for attachments 1 to `ATTACHMENTS_MAX_RECEIVE`.
+- Forever: that a Flip page buy order (an item-auction buy) searches, lists each auction's
+  per-unit price and buys one stack per click with `PlaceBid` on Forever's auction house.
 
 ## Server
 
@@ -448,14 +561,16 @@ times are unix seconds with an ISO 8601 UTC copy (`*_iso`). Lists are capped and
 | `current?market=us-proudmoore&item=2589&item=Wool Cloth` | latest state: min_price, p10, median, quantity, auctions, depth5/10/25 (≤ 100 items; ids or names, comma-separated works too) |
 | `history?market=…&item=…&since=&until=&resolution=hourly` | the item's state at every snapshot, rebuilt from change-based storage (a state holds until the item's next row); `raw`, `hourly` or `daily` (UTC buckets: lowest min, mean p10/median/quantity, summed sold/gone, `close_*`). Default window 7 days, at most 90; ≤ 1000 rows per page |
 | `values?market=…[&item=…]&hours=72` | the price model: market value, current min/p10, buy, sell, sold/day, definite sold/day, historical (60 days), listing turnover (listed/day, posts/day, sell-through, avg sold price over 7 days) and `tsm` (TSM's region and realm/commodity numbers); without `item`, every item, `sort=sold` (busiest), `listed` or `sell_through` (`min_sold`, `min_listed`, paged) |
+| `listings?market=…&item=…` | the item's open listings as of the latest snapshot, cheapest first, grouped by unit price and stack size, with running units and cost (`item` may be a pasted in-game link) |
 | `deals?market=…&max_ratio=0.7&min_sold=1` | listed well below market value and actually selling |
 | `crafts?hours=72&profession=&min_sold=&priced_only=&limit=&offset=` | your craft report (recipes your characters know), per realm |
 
 `values` and `deals` use API snapshots only (not your in-game scans), over the window ending at
 the market's latest snapshot.
 
-The same queries are MCP tools (`list_markets`, `search_items`, `get_current_prices`,
-`get_price_history`, `get_market_values`, `get_deals`, `get_crafts`) on a streamable-HTTP MCP
+The same queries are MCP tools (`list_markets`, `search_items`, `get_current_prices`, `get_listings`,
+`get_price_history`, `get_market_values`, `get_deals`, `get_crafts`, plus `get_flips` for the Flip
+page's flips) on a streamable-HTTP MCP
 endpoint at `/api/v1/mcp`.
 
 **Claude (claude.ai, Claude Desktop, mobile) via Connectors.** Connectors sign in with OAuth:
@@ -497,12 +612,13 @@ read-only, see `docs/trader.md`):
 | MCP tool | |
 |---|---|
 | `get_account` | gold per character and in the warband bank, `total_gold`, last-seen times (character, bags, bank, auctions, professions), each character's professions (skill, `needs_catalogue`), latest WoW token price |
-| `get_inventory` | items in bags/bank/warband: total `count` and `held` by owner and location (`char`, `location`, `items` filters) |
+| `get_inventory` | items in bags/bank/mailbox/warband: total `count` and `held` by owner and location (`char`, `location`, `items` filters) |
 | `get_owned_auctions` | your auctions from each character's latest Auctions-tab list: unit price, quantity, active/sold, time left; `include_ended` adds ones that dropped off the list |
 | `get_ledger` | gold changes newest first, with per-source totals (`since`/`until` as unix seconds, `7d`, or a date; `source`, `item`, `char`) |
 | `get_recipes` | known recipes, reagents, and crafting operation info (skill vs difficulty, expected quality, multicraft/resourcefulness %, concentration cost), and concentration per profession |
 | `get_craft_results` | crafts made (quality, multicraft, resources returned, concentration, the reagents one craft used, crafting order id) and per-recipe proc rates |
 | `get_token_price` | WoW token price, latest and history (a row per change, collected with the AH snapshots) |
+| `get_flip_log` | the in-game flip window's log: scans, searches (listed units, cheapest other, units at or under the buy price), quotes (asked / quoted / ignored), buys, failures, posts (`since`, `char`, `kind`, `item`) |
 | `get_auction_mail` | AH mail seen in the inbox: sale invoices (buyer, bid/buyout, deposit, AH cut, money received), won/outbid/expired/cancelled; `sales_by_item` totals |
 | `get_crafting_orders` | crafting orders the crafting orders window showed (public, guild, personal, patron): commission, min quality, reagents provided, patron rewards, expiry; plus the public order board |
 | `get_item_info` | vendor sell/buy price, binding (`bound`), stack size, class, expansion: Blizzard's item API (cached by the collector for items you own or craft) plus what the game client reported |
@@ -541,6 +657,7 @@ hand. The flow:
    in `get_paper_scorecard`.
 2. `goldmine.py push` (the app does this after every sync) writes `Tasks.lua` next to `Data.lua`
    in every installed copy of the addon (`GET /api/v1/addon-tasks`; when no plan is active it writes an empty plan). `/reload` loads it.
+   Buy orders from the Flip page (see [Flip desk](#flip-desk)) are added to the plan here.
 3. In game, `/goldmine tasks` (or opening the AH, mailbox, a merchant or a profession) shows the
    queue: tasks in order with time estimates and expected profit. Every price is checked live
    before its button turns on:

@@ -1,0 +1,6 @@
+<Bindings>
+  <Binding name="GOLDMINE_FLIP_SEARCH" header="GOLDMINE" category="ADDONS">GoldmineFlip_Search()</Binding>
+  <Binding name="GOLDMINE_FLIP_BUY" category="ADDONS">GoldmineFlip_Buy()</Binding>
+  <Binding name="GOLDMINE_FLIP_SELL" category="ADDONS">GoldmineFlip_Sell()</Binding>
+  <Binding name="GOLDMINE_FLIP_SEARCHBUY" category="ADDONS">GoldmineFlip_SearchBuy()</Binding>
+</Bindings>

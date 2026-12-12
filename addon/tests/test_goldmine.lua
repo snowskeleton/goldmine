@@ -161,7 +161,7 @@ TooltipDataProcessor = { AddTooltipPostCall = function(_, fn) tooltipHook = fn e
 Enum.TooltipDataType = { Item = 0 }
 C_AuctionHouse = { PostItem = function() end, PostCommodity = function() end } -- hooked at login
 -- Data.lua is generated per machine (and untracked); the Advice tests below supply their own Goldmine_Data.
-for _, file in ipairs({ "Goldmine.lua", "Market.lua", "Advice.lua", "TaskQueue.lua", "Browser.lua" }) do
+for _, file in ipairs({ "Goldmine.lua", "Market.lua", "Advice.lua", "TaskQueue.lua", "Flip.lua", "Browser.lua" }) do
     assert(loadfile("Goldmine/" .. file))("Goldmine", ns)
 end
 fire("ADDON_LOADED", "Goldmine")
@@ -524,7 +524,7 @@ GetInboxHeaderInfo = function(i)
     return nil, nil, m[1], m[2], m[3], m[4], m[5], m[6]
 end
 GetInboxInvoiceInfo = function(i) if mailbox[i][7] then return unpack(mailbox[i][7]) end end
-function GetInboxItem(i) if mailbox[i][8] then return unpack(mailbox[i][8]) end end
+function GetInboxItem(i, a) if (a or 1) == 1 and mailbox[i][8] then return unpack(mailbox[i][8]) end end
 fire("MAIL_INBOX_UPDATE")
 advance(2)
 local mail = GoldmineDB.mail
@@ -534,12 +534,15 @@ expect("sale invoice fields", mail[1].kind == "sold" and mail[1].inv == "seller"
 expect("expired mail carries the returned item", mail[3].kind == "expired" and mail[3].iid == 2996 and mail[3].n == 5
     and mail[3].item == "Bolt of Linen Cloth")
 expect("won mail", mail[4].kind == "won" and mail[4].inv == "buyer" and mail[4].iid == 2592)
+local invMail = GoldmineDB.chars["Snow-Testrealm"].inventory.mail
+expect("items waiting in the mailbox are counted", invMail and invMail[2996] == 5 and invMail[2592] == 20)
 advance(600)
 for _, m in ipairs(mailbox) do m[5] = m[5] - 600 / 86400 end -- ten minutes later
 table.remove(mailbox, 3) -- the expired item was taken
 fire("MAIL_INBOX_UPDATE")
 advance(2)
 expect("same mails aren't recorded twice", #mail == 4, #mail)
+expect("a taken item leaves the mailbox count", GoldmineDB.chars["Snow-Testrealm"].inventory.mail[2996] == nil)
 table.insert(mailbox, 1, { "Auction House", "Auction successful: Linen Cloth", 1710, 0, 30, false,
     { "seller", "Linen Cloth", "Buyerguy", 1800, 1800, 30, 90, 0, 0, 0, 100 } })
 fire("MAIL_INBOX_UPDATE")
@@ -1067,6 +1070,228 @@ expect("reload restores partial progress", Q.state.b1.done == 1 and Q.state.b1.p
 local ack = GoldmineDB.tasksLoaded
 expect("loading a plan records which one, for the server", ack and ack.plan == "p-test-2" and ack.c == "Snow-Testrealm"
     and ack.t ~= nil)
+
+---------------------------------------------------------------------------
+-- Flip.lua: buy below a price, repost a stack at a time; one AH call per press
+---------------------------------------------------------------------------
+
+local F = ns.Flip
+expect("money parsing", F.ParseMoney("8s") == 800 and F.ParseMoney("1g 20s") == 12000 and F.ParseMoney("3.74") == 374
+    and F.ParseMoney("8s50c") == 850 and F.ParseMoney("1s50") == 150 and F.ParseMoney("74c") == 74 and F.ParseMoney("lots") == nil and F.ParseMoney("") == nil)
+expect("item parsing", F.ParseItem("|cffffffff|Hitem:5000::::|h[Thing]|h|r") == 5000 and F.ParseItem(" 1710 ") == 1710)
+fire("AUCTION_HOUSE_CLOSED")
+ChatFrameUtil = { InsertLink = function() return false end }
+function HandleModifiedItemClick() end
+function IsModifiedClick() return true end
+SlashCmdList.GOLDMINE("flip |cffffffff|Hitem:5000::::|h[Thing]|h|r 1s 3 1s50")
+local fe = F.Get(5000)
+expect("/goldmine flip adds the linked item with buy, qty and sell", fe and fe.buy == 100 and fe.want == 3 and fe.sell == 150
+    and GoldmineFlip and GoldmineFlip:IsShown(), fe and (tostring(fe.buy) .. " " .. tostring(fe.want) .. " " .. tostring(fe.sell)))
+-- Shift-clicked links reach the box through ChatFrameUtil.InsertLink (newer clients) or
+-- HandleModifiedItemClick, while it has focus; dragging an item onto it adds it.
+ChatFrameUtil.InsertLink("|cffffffff|Hitem:6000::::|h[Other]|h|r")
+expect("no focus: a shift-clicked link stays out of the box", (GoldmineFlip.add.text or "") == "", GoldmineFlip.add.text)
+GoldmineFlip.add.HasFocus = function() return true end
+ChatFrameUtil.InsertLink("|cffffffff|Hitem:6000::::|h[Other]|h|r")
+expect("focused: ChatFrameUtil.InsertLink fills the box", GoldmineFlip.add.text == "|cffffffff|Hitem:6000::::|h[Other]|h|r")
+GoldmineFlip.add:SetText("")
+HandleModifiedItemClick("|cffffffff|Hitem:6000::::|h[Other]|h|r")
+expect("focused: a modified item click fills the box", GoldmineFlip.add.text == "|cffffffff|Hitem:6000::::|h[Other]|h|r")
+GoldmineFlip.add.HasFocus = nil
+GoldmineFlip.add:SetText("")
+GetCursorInfo = function() return "item", 6000, "|cffffffff|Hitem:6000::::|h[Other]|h|r" end
+ClearCursor = function() GetCursorInfo = function() end end
+F.TakeDrag()
+expect("dragging an item onto the box adds it", F.Get(6000) ~= nil and F.Get(6000).name == "Other")
+F.Remove(6000)
+ns.db.flips.sel = 5000
+local B = GoldmineFlip.buttons
+local bsearch, bbuy, bsell = B.search, B.buy, B.sell
+local function line(name) return (GoldmineFlip.info.text or ""):match(name .. ":|r ([^\n]*)") or "" end
+local function labels() return bsearch.text == "Search" and bbuy.text == "Buy" and bsell.text == "Sell" end
+expect("three buttons with fixed labels", labels())
+expect("needs the AH", not bsearch.enabled and not bbuy.enabled and not bsell.enabled and line("Buy") == "Open the auction house", line("Buy"))
+fire("AUCTION_HOUSE_SHOW")
+expect("then only Search is on", bsearch.enabled and not bbuy.enabled and not bsell.enabled and line("Buy") == "Search first", line("Buy"))
+local searches = count("SendSearchQuery")
+click(bsearch)
+expect("search: one query for the item", count("SendSearchQuery") == searches + 1 and callArgs.SendSearchQuery[1].itemID == 5000)
+ahItems[5000] = {
+    { auctionID = 21, buyoutAmount = 190, quantity = 2 },
+    { auctionID = 22, buyoutAmount = 90, quantity = 1 },
+    { auctionID = 23, buyoutAmount = 300, quantity = 1 },
+    { auctionID = 24, buyoutAmount = 140, quantity = 1, containsOwnerItem = true },
+}
+fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
+expect("Buy: the cheapest listing under the price", bbuy.enabled and line("Buy"):find("^1 for") ~= nil, line("Buy"))
+local lr = GoldmineFlip.listRows
+expect("listings: cheapest first, the Buy target and yours marked", lr[1].shown and lr[1].cols[2].text == "1"
+    and lr[1].cols[4].text == "> Buy" and lr[2].cols[4].text == "Cheap" and lr[2].cols[3].text:find("3") ~= nil
+    and lr[3].cols[4].text == "Yours" and lr[4].cols[4].text == "" and not lr[5].shown
+    and GoldmineFlip.listHead.text:find("Listings: 4") ~= nil, GoldmineFlip.listHead.text)
+expect("Sell has nothing to post", not bsell.enabled and line("Sell") == "Nothing in bags to post", line("Sell"))
+local bids = count("PlaceBid")
+click(bbuy)
+expect("one PlaceBid at its buyout", count("PlaceBid") == bids + 1 and callArgs.PlaceBid[1] == 22 and callArgs.PlaceBid[2] == 90)
+expect("next Buy takes the next one without searching", line("Buy"):find("^2 for") ~= nil, line("Buy"))
+click(bbuy)
+expect("bought counts up to the quantity", fe.bought == 3 and fe.paid == 280 and callArgs.PlaceBid[1] == 21)
+expect("enough bought: Buy turns off", not bbuy.enabled and line("Buy") == "Bought all you want", line("Buy"))
+-- Pressing Sell when there's nothing to sell does nothing (it never searches or buys instead).
+local before = count("SendSearchQuery") + count("PlaceBid")
+click(bsell)
+expect("Sell with nothing to sell makes no call", count("SendSearchQuery") + count("PlaceBid") == before)
+-- Sell posts at your price and stack size whatever else is listed, without a search first.
+containers[1] = { { itemID = 5000, stackCount = 1 } }
+F.Refresh()
+expect("Sell needs no search", bsell.enabled and line("Sell") == "1 at " .. ns.FormatMoney(150), line("Sell"))
+click(bsearch)
+ahItems[5000] = { { auctionID = 31, buyoutAmount = 50, quantity = 1 } }
+fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 5000 })
+expect("cheaper listings don't change the Sell price", bsell.enabled and line("Sell") == "1 at " .. ns.FormatMoney(150), line("Sell"))
+local posts = count("PostItem")
+local cancels = count("CancelAuction")
+click(bsell)
+local pa = callArgs.PostItem
+expect("one PostItem: 24h, one auction, stack buyout at your price", count("PostItem") == posts + 1 and pa[1].bag == 1 and pa[2] == 2
+    and pa[3] == 1 and pa[5] == 150)
+expect("Sell never cancels", count("CancelAuction") == cancels)
+containers[1] = {}
+F.Refresh()
+expect("nothing left in bags: Sell turns off", not bsell.enabled and line("Sell"):find("Nothing in bags") ~= nil, line("Sell"))
+-- Old results aren't bought from. (Not advance(): that would fire Market.lua's debounced owned-auction query.)
+fe.want = 10
+F.live[5000].at = GetTime() - 20
+F.Refresh()
+expect("stale results: search again first", not bbuy.enabled and line("Buy") == "Search first", line("Buy"))
+fe.want = 3
+-- Commodities: quote, then confirm only within the price, all on Buy.
+F.Add(210930, { buy = 400000, want = 10, sell = 500000 })
+click(bsearch)
+ahCommodity[210930] = { { unitPrice = 390000, quantity = 4 }, { unitPrice = 400000, quantity = 50 }, { unitPrice = 450000, quantity = 9 } }
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+expect("commodity: buy up to the quantity at or under the price", line("Buy"):find("^10 at") ~= nil, line("Buy"))
+click(bbuy)
+expect("quote asked for 10", callArgs.StartCommoditiesPurchase[1] == 210930 and callArgs.StartCommoditiesPurchase[2] == 10)
+fire("COMMODITY_PRICE_UPDATED", 460000, 4600000)
+expect("quote over the price: ignored on arrival, no confirm", F.live[210930].quote == nil and line("Buy") == "Search first"
+    and not bbuy.enabled, line("Buy"))
+click(bsearch)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+click(bbuy)
+-- Within the price on average, but dearer than the listings showed (expected 4*39s + 6*40s = 3,960,000).
+fire("COMMODITY_PRICE_UPDATED", 399000, 3990000)
+expect("quote dearer than the listings: ignored", F.live[210930].quote == nil and not bbuy.enabled)
+click(bsearch)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+click(bbuy)
+fire("COMMODITY_PRICE_UPDATED", 396000, 3960000)
+F.Get(210930).want = 5 -- bought elsewhere meanwhile: the quote is now for more than you want
+local c0 = count("ConfirmCommoditiesPurchase")
+click(bbuy)
+expect("quote for more than you still want: not confirmed", count("ConfirmCommoditiesPurchase") == c0 and F.live[210930].quote == nil)
+F.Get(210930).want = 10
+click(bsearch)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+click(bbuy) -- quote
+fire("COMMODITY_PRICE_UPDATED", 396000, 3960000)
+expect("quote within the price: confirm", line("Buy"):find("^Confirm 10") ~= nil, line("Buy"))
+local confirms = count("ConfirmCommoditiesPurchase")
+click(bbuy)
+expect("confirm buys the quoted amount", count("ConfirmCommoditiesPurchase") == confirms + 1 and callArgs.ConfirmCommoditiesPurchase[2] == 10)
+fire("COMMODITY_PURCHASE_SUCCEEDED")
+expect("commodity buy counted", F.Get(210930).bought == 10 and F.Get(210930).paid == 3960000)
+-- Search & Buy: searches when there's nothing to buy, buys when there is; one call per press.
+local bsnipe = B.snipe
+F.Get(210930).want = 20
+click(bsnipe)
+expect("Search & Buy searches when results are stale", count("SendSearchQuery") > 0 and callArgs.SendSearchQuery[1].itemID == 210930
+    and bsnipe.text == "Search & Buy")
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+local q0 = count("StartCommoditiesPurchase")
+click(bsnipe)
+expect("then quotes", count("StartCommoditiesPurchase") == q0 + 1 and callArgs.StartCommoditiesPurchase[2] == 10)
+fire("COMMODITY_PRICE_UNAVAILABLE")
+-- Several items: Search scans them all in one browse query, then looks at a cheap one's listings.
+C_AuctionHouse.SearchForItemKeys = Protected("SearchForItemKeys")
+local browse = {}
+C_AuctionHouse.GetBrowseResults = function() return browse end
+F.Get(210930).bought = 0
+ns.db.flips.sel = 5000
+F.live[5000].at, F.live[210930].at = GetTime() - 60, GetTime() - 60
+F.Refresh()
+expect("several items: Search scans them all", bsearch.enabled and line("Search"):find("^Scan 2 items") ~= nil, line("Search"))
+click(bsearch)
+local keys = callArgs.SearchForItemKeys[1]
+expect("one browse query for both items", count("SearchForItemKeys") == 1 and #keys == 2 and keys[1].itemID == 5000 and keys[2].itemID == 210930)
+browse = { { itemKey = { itemID = 5000 }, minPrice = 300, totalQuantity = 1 },
+           { itemKey = { itemID = 210930 }, minPrice = 395000, totalQuantity = 40 } }
+fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+expect("a cheap item gets selected", F.Selected().item == 210930)
+expect("its row shows the scan's price", GoldmineFlip.rows[2].right.text:find("40ff40") ~= nil, GoldmineFlip.rows[2].right.text)
+expect("then Search looks at its listings", line("Search"):find("^Look at its listings") ~= nil, line("Search"))
+local s0 = count("SendSearchQuery")
+click(bsearch)
+expect("item search for the cheap one", count("SendSearchQuery") == s0 + 1 and callArgs.SendSearchQuery[1].itemID == 210930)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+expect("then Buy can buy it", bbuy.enabled and line("Buy"):find("^20 at") ~= nil, line("Buy"))
+expect("and Search goes back to scanning", line("Search"):find("^Scan 2") ~= nil, line("Search"))
+-- Items can be left out of the scan, and the scan turned off.
+local r1 = GoldmineFlip.rows[1]
+click(r1.check)
+expect("unticked item is left out", F.Get(5000).noScan and #F.Scanned() == 1)
+expect("one ticked item: no scan, just search the selected item", not F.CanScan() and line("Search"):find("^Search") ~= nil, line("Search"))
+click(r1.check)
+expect("ticked again", not F.Get(5000).noScan and F.CanScan())
+click(GoldmineFlip.scanToggle)
+expect("scan switched off: Search only searches the selected item", not F.CanScan() and line("Search"):find("^Scan") == nil
+    and not r1.check.shown, line("Search"))
+click(GoldmineFlip.scanToggle)
+expect("and back on", F.CanScan() and line("Search"):find("^Scan 2 items") ~= nil, line("Search"))
+-- The AH's own browsing doesn't count as a scan.
+browse = { { itemKey = { itemID = 5000 }, minPrice = 1, totalQuantity = 1 } }
+fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+expect("browse results we didn't ask for are ignored", F.scan.items[5000].min == 300)
+C_AuctionHouse.SearchForItemKeys, C_AuctionHouse.GetBrowseResults = nil, nil
+-- Both lists scroll: the item list with more items than rows, the listings with more than fit.
+for i = 1, 9 do F.Add(7000 + i, { buy = 100, want = 1, sell = 200 }) end
+F.Refresh()
+local pane = GoldmineFlip.itemPane
+expect("item list has a scroll bar when it overflows", GoldmineFlip.itemBar.max == 11 - 7 and GoldmineFlip.itemBar.shown)
+pane.scripts.OnMouseWheel(pane, -1)
+expect("mouse wheel scrolls the item list", GoldmineFlip.rowOffset == 3 and GoldmineFlip.rows[1].item == F.List()[4].item)
+pane.scripts.OnMouseWheel(pane, -5)
+expect("and stops at the end", GoldmineFlip.rowOffset == 4)
+for i = 1, 9 do F.Remove(7000 + i) end
+F.Refresh()
+expect("no scroll bar when it fits", GoldmineFlip.rowOffset == 0 and not GoldmineFlip.itemBar.shown)
+local many = {}
+for i = 1, 30 do many[i] = { unitPrice = 400000 + i, quantity = 1 } end
+ahCommodity[210930] = many
+ns.db.flips.sel = 210930
+click(bsearch)
+click(bsearch)
+fire("COMMODITY_SEARCH_RESULTS_UPDATED", 210930)
+local lp = GoldmineFlip.listPane
+lp.scripts.OnMouseWheel(lp, -2)
+expect("mouse wheel scrolls the listings", GoldmineFlip.listOffset == 6 and GoldmineFlip.listBar.max == 6
+    and GoldmineFlip.listRows[1].cols[2].text == "1", GoldmineFlip.listOffset)
+-- The log has what was searched, quoted, bought and posted, for the server.
+local kinds = {}
+for _, l in ipairs(GoldmineDB.flipLog) do kinds[l.kind] = true end
+expect("flip log: searches, scans, quotes, buys, posts, ignored quotes", kinds.search and kinds.scan and kinds.quote
+    and kinds.quoted and kinds.buy and kinds.post and kinds.ignored)
+local last = GoldmineDB.flipLog[#GoldmineDB.flipLog]
+expect("log entries have ids and the item's terms", last.id and last.id:find("^Snow%-Testrealm:f%d+$") and last.buy == 400000)
+expect("labels never changed", labels() and bsnipe.text == "Search & Buy" and GoldmineFlip_SearchBuy ~= nil)
+expect("a key binding per button", BINDING_NAME_GOLDMINE_FLIP_SEARCH and BINDING_NAME_GOLDMINE_FLIP_BUY and BINDING_NAME_GOLDMINE_FLIP_SELL
+    and GoldmineFlip_Buy ~= nil and GoldmineFlip_Next == nil)
+expect("buys and posts logged", #GoldmineDB.flipLog >= 4)
+F.Remove(210930)
+F.Remove(5000)
+expect("removed", #F.List() == 0)
+fire("AUCTION_HOUSE_CLOSED")
+GoldmineDB.flips, GoldmineDB.flipLog, containers[1] = nil, nil, {}
 
 expect("every protected call came from a click", outsideClick == 0, outsideClick .. " outside a click")
 expect("never more than one protected call per click", maxPerClick == 1, "max " .. maxPerClick)
